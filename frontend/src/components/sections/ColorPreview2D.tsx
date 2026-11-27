@@ -39,7 +39,7 @@ import { resolvePreviewHoverPixel } from './actionBarHoverUtils';
 import { readPixelColor } from './colorPreview2DUtils';
 import { detectLocalRegionContours } from './localRegionDetect';
 import { buildSelectionVisualDraft } from './selectionVisualDraft';
-import { BRUSH_STROKE_OPACITY, drawBrushStrokes } from './brushDraftComposite';
+import { BRUSH_STROKE_COLOR, BRUSH_STROKE_OPACITY, drawBrushStrokes } from './brushDraftComposite';
 import SelectionOutlineOverlay from './SelectionOutlineOverlay';
 
 /**
@@ -365,11 +365,19 @@ export default function ColorPreview2D({
   const pendingSelectionMutations = useConverterStore((s) => s.pendingSelectionMutations);
   const applySelectionMutation = useConverterStore((s) => s.applySelectionMutation);
   const brushSizePx = useConverterStore((s) => s.brushSizePx);
+  const brushPaintColor = useConverterStore((s) => s.brushPaintColor);
+  const applyBrushPaint = useConverterStore((s) => s.applyBrushPaint);
   const colorRangeTolerance = useConverterStore((s) => s.colorRangeTolerance);
   const eyedropperActive = useEyedropperStore((s) => s.active);
   const completeEyedropper = useEyedropperStore((s) => s.complete);
   // The eyedropper takes over clicks even while the brush tool is selected.
-  const brushStrokesEnabled = selectionTool === 'brush' && !eyedropperActive;
+  const brushPaintMode = selectionTool === 'brush-paint';
+  const brushToolActive = selectionTool === 'brush' || brushPaintMode;
+  const brushStrokesEnabled = brushToolActive && !eyedropperActive;
+  // Draft colour mirrors the final paint colour so the preview reads as the
+  // result; the selection brush keeps its neutral pink mask.
+  const brushDraftColor =
+    brushPaintMode && brushPaintColor ? `#${brushPaintColor}` : BRUSH_STROKE_COLOR;
   const selectedColor = useConverterStore((s) => s.selectedColor);
   const selectedColors = useConverterStore((s) => s.selectedColors);
   const isLoading = useConverterStore((s) => s.isLoading);
@@ -515,7 +523,7 @@ export default function ColorPreview2D({
   }, [clearHoverResourceReleaseTimer]);
 
   const handleHoverSample = useCallback((sample: CanvasPreviewHoverSample | null) => {
-    if (selectionTool === 'brush') {
+    if (brushToolActive) {
       // In brush mode, show the brush cursor immediately without the hover
       // inspector delay, so the user can see where they're painting.
       // 越界采样照常存入 brushHoverSample（携带 isOutOfImage 标记与未夹取
@@ -573,7 +581,7 @@ export default function ColorPreview2D({
       }
       setHoverSample((previous) => (areHoverSamplesEqual(previous, pending) ? previous : pending));
     }, HOVER_POPOVER_DELAY_MS);
-  }, [clearHoverResourceReleaseTimer, hoverInspectorEnabled, scheduleHoverResourceRelease, selectionTool]);
+  }, [brushToolActive, clearHoverResourceReleaseTimer, hoverInspectorEnabled, scheduleHoverResourceRelease]);
 
   const handleCanvasHoverSample = useCallback((sample: CanvasPreviewHoverSample | null) => {
     handleHoverSample(sample);
@@ -1440,23 +1448,14 @@ export default function ColorPreview2D({
     const strokes = [...brushStrokesRef.current, brushPointsRef.current]
       .filter((stroke) => stroke.length > 0);
     if (!sessionId || strokes.length === 0 || !previewPixelWidth || brushSubmissionRef.current) return;
+    if (brushPaintMode && !brushPaintColor) return;
     const submission = {};
     brushSubmissionRef.current = submission;
     setBrushSubmitting(true);
-    void applySelectionMutation({
-      operation: 'brush-add',
-      // Keep separate paths separate so the server never paints a connecting
-      // line across the unpainted space between two strokes.
-      brushRadius: (brushSizePx / 2) * brushDisplayToImageScaleRef.current,
-      brushStrokes: strokes.map((stroke) => stroke.map((point) => ({ ...point }))),
-    }).then((succeeded) => {
-      if (
-        !succeeded || brushSubmissionRef.current !== submission ||
-        useConverterStore.getState().sessionId !== sessionId
-      ) return;
+    const submitted = new Set(strokes);
+    const clearSubmittedDraft = () => {
       // A later stroke may have been drawn while this operation was pending.
       // Clear only the submitted draft, leaving new strokes ready to apply.
-      const submitted = new Set(strokes);
       brushStrokesRef.current = brushStrokesRef.current.filter((stroke) => !submitted.has(stroke));
       if (submitted.has(brushPointsRef.current)) brushPointsRef.current = [];
       const context = brushDraftCanvasRef.current?.getContext('2d');
@@ -1464,15 +1463,51 @@ export default function ColorPreview2D({
         drawBrushStrokes(
           context, brushStrokesRef.current, brushPointsRef.current,
           useConverterStore.getState().brushSizePx * brushDisplayToImageScaleRef.current,
+          useConverterStore.getState().selectionTool === 'brush-paint' && useConverterStore.getState().brushPaintColor
+            ? `#${useConverterStore.getState().brushPaintColor}`
+            : undefined,
         );
       }
       setBrushDraftVersion((version) => version + 1);
-    }).finally(() => {
+    };
+    const settleSubmittedDraft = (succeeded: boolean) => {
+      if (
+        !succeeded || brushSubmissionRef.current !== submission ||
+        useConverterStore.getState().sessionId !== sessionId
+      ) return;
+      clearSubmittedDraft();
+    };
+    // The brush size is in display pixels; the backend rasterises in image
+    // pixel space (the same conversion the selection brush uses).
+    // 画笔尺寸是屏幕像素，后端按图像像素栅格化。
+    const imageRadius = (brushSizePx / 2) * brushDisplayToImageScaleRef.current;
+    const request = brushPaintMode
+      ? applyBrushPaint(
+        brushPaintColor as string,
+        strokes.map((stroke) => stroke.map((point) => ({ ...point }))),
+        imageRadius,
+      )
+      : applySelectionMutation({
+        operation: 'brush-add',
+        // Keep separate paths separate so the server never paints a connecting
+        // line across the unpainted space between two strokes.
+        brushRadius: imageRadius,
+        brushStrokes: strokes.map((stroke) => stroke.map((point) => ({ ...point }))),
+      });
+    void request.then(settleSubmittedDraft).finally(() => {
       if (brushSubmissionRef.current !== submission) return;
       brushSubmissionRef.current = null;
       setBrushSubmitting(false);
     });
-  }, [applySelectionMutation, brushSizePx, previewPixelWidth, sessionId]);
+  }, [
+    applyBrushPaint,
+    applySelectionMutation,
+    brushPaintColor,
+    brushPaintMode,
+    brushSizePx,
+    previewPixelWidth,
+    sessionId,
+  ]);
 
   const clearBrushDraft = useCallback(() => {
     brushSubmissionRef.current = null;
@@ -1495,7 +1530,7 @@ export default function ColorPreview2D({
   }, [sessionId, stableImageUrl, clearBrushDraft]);
 
   const appendBrushSample = useCallback((sample: CanvasPreviewHoverSample, start: boolean) => {
-    if (selectionTool !== 'brush' || !previewPixelWidth || !previewPixelHeight) return;
+    if (!brushToolActive || !previewPixelWidth || !previewPixelHeight) return;
     // Keep the brush cursor visible during the stroke by updating the hover sample
     setBrushHoverSample(sample);
     const point = { x: sample.pixelX, y: sample.pixelY };
@@ -1539,9 +1574,9 @@ export default function ColorPreview2D({
     // 且都能同时看见。
     // Redraw every stroke (past + current) per sample; each path is stroked
     // once and never overlaps itself, so alpha stays uniform across all strokes.
-    drawBrushStrokes(context, brushStrokesRef.current, brushPointsRef.current, imageBrushSizePx);
+    drawBrushStrokes(context, brushStrokesRef.current, brushPointsRef.current, imageBrushSizePx, brushDraftColor);
     setBrushDraftVersion((version) => version + 1);
-  }, [brushSizePx, previewPixelHeight, previewPixelWidth, selectionTool]);
+  }, [brushDraftColor, brushSizePx, brushToolActive, previewPixelHeight, previewPixelWidth]);
 
   // 抬笔：把当前笔并入历史笔，下一笔从新点列开始，但所有笔仍留在画布上。
   // On stroke end, fold the current stroke into history so the next stroke
@@ -1555,17 +1590,30 @@ export default function ColorPreview2D({
   }, []);
 
   useEffect(() => {
-    if (selectionTool !== 'brush') {
+    if (!brushToolActive) {
       setBrushHoverSample(null);
     }
-  }, [selectionTool]);
+  }, [brushToolActive]);
+
+  // Repaint existing draft strokes when the paint colour or tool changes so
+  // the draft always previews the colour that will actually be applied.
+  useEffect(() => {
+    const canvas = brushDraftCanvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!context) return;
+    drawBrushStrokes(
+      context, brushStrokesRef.current, brushPointsRef.current,
+      useConverterStore.getState().brushSizePx * brushDisplayToImageScaleRef.current,
+      brushDraftColor,
+    );
+  }, [brushDraftColor]);
 
   const hoverInspectorStyle = hoverSample ? computeHoverInspectorStyle(hoverSample, {
     layerCount: hoverLayerColors.length,
     showMagnifier,
     showLayerDetails,
   }) : null;
-  const hoverInspectorOverlay = hoverInspectorEnabled && selectionTool !== 'brush' && hoverSample && hoverInspectorStyle && typeof document !== 'undefined'
+  const hoverInspectorOverlay = hoverInspectorEnabled && !brushToolActive && hoverSample && hoverInspectorStyle && typeof document !== 'undefined'
     ? createPortal(
       <PreviewHoverInspector
         dataTestId="main-2d-hover-inspector"
@@ -1584,7 +1632,7 @@ export default function ColorPreview2D({
     : null;
 
   const renderBrushCursorScreenOverlay = useCallback((viewport: CanvasPreviewSurfaceViewport) => {
-    if (selectionTool !== 'brush') return null;
+    if (!brushToolActive) return null;
 
     // 画笔指示圈只在图像内替代系统光标（此时 cursor-none）。越界时系统光标
     // 已恢复可见，指示圈若继续贴边残留，反而制造"圈在边缘、鼠标在别处"的
@@ -1592,6 +1640,7 @@ export default function ColorPreview2D({
     if (!brushHoverSample || brushHoverSample.isOutOfImage) return null;
 
     const diameter = Math.max(brushSizePx * viewport.scale, 3);
+    const paintTint = brushPaintMode && brushPaintColor ? `#${brushPaintColor}` : null;
 
     return (
       <div
@@ -1603,11 +1652,18 @@ export default function ColorPreview2D({
           left: `${brushHoverSample.containerX}px`,
           top: `${brushHoverSample.containerY}px`,
           transform: 'translate(-50%, -50%)',
+          ...(paintTint
+            ? {
+                borderColor: paintTint,
+                backgroundColor: paintTint,
+                opacity: 0.35,
+              }
+            : {}),
         }}
         aria-hidden="true"
       />
     );
-  }, [brushHoverSample, brushSizePx, selectionTool]);
+  }, [brushHoverSample, brushPaintColor, brushPaintMode, brushSizePx, brushToolActive]);
 
   // Cache geometry in image pixels. Navigation changes only the enclosing
   // transform, so neither vertex projection nor SVG node count grows per frame.
@@ -1730,16 +1786,21 @@ export default function ColorPreview2D({
         </div>
       )}
 
-      {selectionTool === 'brush' && (brushStrokesRef.current.length > 0 || brushPointsRef.current.length > 0) && (
+      {brushToolActive && (brushStrokesRef.current.length > 0 || brushPointsRef.current.length > 0) && (
         <div className="pointer-events-auto absolute bottom-2 left-1/2 z-30 flex -translate-x-1/2 gap-2 rounded-[10px] border border-slate-300/80 bg-slate-50 p-2 dark:border-slate-700/80 dark:bg-slate-900/95">
           <button
             type="button"
             onClick={executeBrushDraft}
-            disabled={brushSubmitting}
+            disabled={brushSubmitting || (brushPaintMode && !brushPaintColor)}
             aria-busy={brushSubmitting}
+            title={
+              brushPaintMode && !brushPaintColor
+                ? t('selection_brush_paint_no_color')
+                : undefined
+            }
             className="action-control action-control-primary rounded-lg px-3 py-1.5 text-xs font-semibold"
           >
-            {t('selection_brush_apply')}
+            {brushPaintMode ? t('selection_brush_paint_apply') : t('selection_brush_apply')}
           </button>
           <button
             type="button"
@@ -1832,7 +1893,7 @@ export default function ColorPreview2D({
             : 'h-full w-full bg-slate-200/60 dark:bg-slate-900/60'
         }
         surfaceClassName={
-          selectionTool === 'brush' && brushHoverSample && !brushHoverSample.isOutOfImage
+          brushToolActive && brushHoverSample && !brushHoverSample.isOutOfImage
             // 仅当指针确实悬停在图像上时隐藏系统光标（指示圈接管）；图像外
             // 留白区或未悬停时系统光标始终可见，任何时刻都不会"鼠标找不到"。
             ? 'cursor-none'

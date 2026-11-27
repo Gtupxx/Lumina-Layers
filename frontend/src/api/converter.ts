@@ -626,6 +626,36 @@ export async function regionReplace(
 }
 
 /**
+ * Recolour exactly the pixels covered by brush-paint strokes.
+ *
+ * The server rasterises the image-space strokes into a mask, intersects it
+ * with the printable solid area, then reuses the same region-replace
+ * pipeline (material-matrix sync, styled PNG, async GLB rebuild).
+ * 画笔涂色：服务端把笔画栅格化成 mask（并与实体像素求交），复用区域替换
+ * 管线（材料矩阵同步、PNG、异步 GLB）。
+ */
+export async function regionReplaceBrush(
+  sessionId: string,
+  replacementColor: string,
+  strokes: Array<Array<{ x: number; y: number }>>,
+  radius: number,
+  operationId?: string,
+): Promise<RegionReplaceResponse> {
+  const response = await apiClient.post<RegionReplaceResponse>(
+    "/convert/region-replace",
+    {
+      session_id: sessionId,
+      replacement_color: replacementColor,
+      brush_radius: radius,
+      brush_strokes: strokes,
+      ...(operationId ? { operation_id: operationId } : {}),
+    },
+    { timeout: 3_600_000 },
+  );
+  return response.data;
+}
+
+/**
  * One entry in a region-replace batch request. Either the click
  * coordinate pair (``clickX`` + ``clickY``) or the gradient indices
  * (``gradientGroupIndex``, optionally with ``gradientRegionIndex``) must

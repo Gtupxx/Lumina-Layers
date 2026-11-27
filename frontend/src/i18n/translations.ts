@@ -2548,6 +2548,34 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "选区画笔",
     en: "Selection brush",
   },
+  palette_mode_brush_paint: {
+    zh: "画笔改色",
+    en: "Paint brush",
+  },
+  selection_brush_paint_hint: {
+    zh: "先在调色板选择目标颜色，再直接涂改对应像素",
+    en: "Pick a palette colour first, then paint those pixels directly",
+  },
+  selection_brush_paint_color: {
+    zh: "画笔颜色 {hex}",
+    en: "Paint colour {hex}",
+  },
+  selection_brush_paint_pick_hint: {
+    zh: "点击调色板颜色选择画笔颜色",
+    en: "Click a palette colour to choose the paint colour",
+  },
+  selection_brush_paint_clear_color: {
+    zh: "清除画笔颜色",
+    en: "Clear paint colour",
+  },
+  selection_brush_paint_apply: {
+    zh: "应用涂色",
+    en: "Apply paint",
+  },
+  selection_brush_paint_no_color: {
+    zh: "请先点击调色板选择画笔颜色",
+    en: "Choose a palette colour for the brush first",
+  },
   palette_selected_blocks: {
     zh: "已选 {count} 个色块",
     en: "{count} blocks selected",

@@ -178,6 +178,8 @@ function LutColorGridInner() {
   const lutColorsLoading = useConverterStore((s) => s.lutColorsLoading);
   const lutColorsLutName = useConverterStore((s) => s.lutColorsLutName);
   const selectionMode = useConverterStore((s) => s.selectionMode);
+  const selectionTool = useConverterStore((s) => s.selectionTool);
+  const setBrushPaintColor = useConverterStore((s) => s.setBrushPaintColor);
   const selectedColors = useConverterStore((s) => s.selectedColors);
   const selectedRegions = useConverterStore((s) => s.selectedRegions);
   const hasPendingSelection = useConverterStore((s) => Boolean(s.sessionId &&
@@ -348,6 +350,14 @@ function LutColorGridInner() {
     if (replacePreviewLoading) return;
 
     const hexNoHash = clickedHex.replace("#", "");
+
+    // Paint tool: palette clicks pick the brush colour instead of staging a
+    // source→target replacement.
+    // 画笔改色工具下，点击调色板只选择画笔颜色，不进入替换确认流程。
+    if (selectionTool === 'brush-paint') {
+      setBrushPaintColor(hexNoHash);
+      return;
+    }
 
     // Capture the target while the visible selection is awaiting confirmation.
     // confirmReplacement waits for the shared mask before applying this intent.

@@ -22,6 +22,7 @@ const TOOLS: { tool: SelectionTool; labelKey: string; titleKey?: string }[] = [
   { tool: "color-range", labelKey: "palette_mode_color_range", titleKey: "selection_color_range_hint" },
   { tool: "point", labelKey: "palette_mode_multi_select" },
   { tool: "brush", labelKey: "palette_mode_brush" },
+  { tool: "brush-paint", labelKey: "palette_mode_brush_paint", titleKey: "selection_brush_paint_hint" },
 ];
 
 export default function SelectionToolPicker() {
@@ -33,6 +34,8 @@ export default function SelectionToolPicker() {
     setColorRangeTolerance,
     brushSizePx,
     setBrushSizePx,
+    brushPaintColor,
+    setBrushPaintColor,
   } = useConverterStore(
     useShallow((s) => ({
       selectionTool: s.selectionTool,
@@ -41,8 +44,11 @@ export default function SelectionToolPicker() {
       setColorRangeTolerance: s.setColorRangeTolerance,
       brushSizePx: s.brushSizePx,
       setBrushSizePx: s.setBrushSizePx,
+      brushPaintColor: s.brushPaintColor,
+      setBrushPaintColor: s.setBrushPaintColor,
     })),
   );
+  const isBrushTool = selectionTool === "brush" || selectionTool === "brush-paint";
 
   return (
     <>
@@ -72,7 +78,7 @@ export default function SelectionToolPicker() {
           />
         </div>
       )}
-      {selectionTool === "brush" && (
+      {isBrushTool && (
         <Slider
           className="col-span-full px-1"
           label={t("selection_brush_size")}
@@ -83,6 +89,32 @@ export default function SelectionToolPicker() {
           onChange={setBrushSizePx}
           unit="px"
         />
+      )}
+      {selectionTool === "brush-paint" && (
+        <div
+          className="col-span-full flex flex-wrap items-center gap-2 px-1 text-[11px] text-slate-600 dark:text-slate-300"
+          data-testid="brush-paint-color-control"
+        >
+          <button
+            type="button"
+            onClick={() => setBrushPaintColor(null)}
+            disabled={!brushPaintColor}
+            aria-label={t("selection_brush_paint_clear_color")}
+            title={t("selection_brush_paint_clear_color")}
+            className="inline-block h-5 w-5 shrink-0 rounded-md border border-slate-300/80 dark:border-slate-600/80"
+            style={{
+              backgroundColor: brushPaintColor ? `#${brushPaintColor}` : "transparent",
+              backgroundImage: brushPaintColor
+                ? undefined
+                : "linear-gradient(45deg, #cbd5e1 25%, transparent 25%, transparent 75%, #cbd5e1 75%)",
+            }}
+          />
+          <span className="min-w-0 flex-1 truncate">
+            {brushPaintColor
+              ? t("selection_brush_paint_color").replace("{hex}", `#${brushPaintColor}`)
+              : t("selection_brush_paint_pick_hint")}
+          </span>
+        </div>
       )}
     </>
   );

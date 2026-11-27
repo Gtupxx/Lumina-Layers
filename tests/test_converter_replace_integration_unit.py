@@ -2493,3 +2493,90 @@ class TestMergeColorsCanary:
         assert record.merge_enabled is False
         assert record.merge_map_count == 0
         assert record.quality_metric == 100.0
+
+
+# ---------------------------------------------------------------------------
+# Brush paint (region-replace with painted strokes)
+# ---------------------------------------------------------------------------
+
+
+def test_region_replace_brush_paints_only_stroke_pixels(
+    _isolate_dependency_overrides,
+) -> None:
+    """Brush paint recolours exactly the painted disc, not whole components."""
+    store: SessionStore = _isolate_dependency_overrides["store"]
+    session_id = _seed_preview_session(store)
+
+    with patch(
+        "api.routers.converter.replace._schedule_or_run_overridden_glb_build",
+        return_value=None,
+    ):
+        response = client.post(
+            "/api/convert/region-replace",
+            json={
+                "session_id": session_id,
+                "replacement_color": "#0000ff",
+                "brush_radius": 1.0,
+                "brush_strokes": [[{"x": 1.0, "y": 1.0}]],
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["preview_url"]
+    cache = store.get(session_id)["preview_cache"]
+    painted = np.all(cache["matched_rgb"] == [0, 0, 255], axis=-1)
+    # Radius-1 disc centred on (1, 1): 5 pixels, clipped to the 4x4 canvas.
+    assert int(np.count_nonzero(painted)) == 5
+    assert painted[1, 1]
+    # The rest of the red band must stay untouched even though it shares the
+    # same connected component — this is the pixel-level guarantee.
+    assert not painted[3, 3]
+    assert np.array_equal(cache["matched_rgb"][3, 3], [255, 0, 0])
+    # Brush paint is a one-shot mask; it must not overwrite the shared selection.
+    assert store.get(session_id).get("selected_region_mask") is None
+
+
+def test_region_replace_brush_rejects_missing_radius(
+    _isolate_dependency_overrides,
+) -> None:
+    store: SessionStore = _isolate_dependency_overrides["store"]
+    session_id = _seed_preview_session(store)
+
+    response = client.post(
+        "/api/convert/region-replace",
+        json={
+            "session_id": session_id,
+            "replacement_color": "#0000ff",
+            "brush_strokes": [[{"x": 1.0, "y": 1.0}]],
+        },
+    )
+
+    assert response.status_code == 400, response.text
+
+
+def test_region_replace_brush_rejects_transparent_only_mask(
+    _isolate_dependency_overrides,
+) -> None:
+    """Painting only Air pixels reports a deterministic 400."""
+    store: SessionStore = _isolate_dependency_overrides["store"]
+    session_id = _seed_preview_session(store)
+    session = store.get(session_id)
+    cache = session["preview_cache"]
+    mask_solid = cache["mask_solid"].copy()
+    mask_solid[3, 3] = False
+    cache["mask_solid"] = mask_solid
+
+    response = client.post(
+        "/api/convert/region-replace",
+        json={
+            "session_id": session_id,
+            "replacement_color": "#0000ff",
+            "brush_radius": 0.5,
+            "brush_strokes": [[{"x": 3.0, "y": 3.0}]],
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert "printable" in response.json()["detail"]
+

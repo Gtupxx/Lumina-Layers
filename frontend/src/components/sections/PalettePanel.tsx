@@ -288,6 +288,8 @@ export default function PalettePanel({
   const replacePreviewLoading = useConverterStore((s) => s.replacePreviewLoading);
   const heightmap_max_height = useConverterStore((s) => s.heightmap_max_height);
   const selectionMode = useConverterStore((s) => s.selectionMode);
+  const selectionTool = useConverterStore((s) => s.selectionTool);
+  const setBrushPaintColor = useConverterStore((s) => s.setBrushPaintColor);
   const selectionDocument = useConverterStore((s) => s.selectionDocument);
   const selectionBlinkEnabled = useConverterStore((s) => s.selectionBlinkEnabled);
   const toggleSelectionBlink = useConverterStore((s) => s.toggleSelectionBlink);
@@ -348,6 +350,12 @@ export default function PalettePanel({
   });
 
   const handleSelect = (hex: string) => {
+    // Paint tool: palette swatch selects the brush colour directly.
+    // 画笔改色工具下，调色板色块直接作为画笔颜色。
+    if (selectionTool === 'brush-paint') {
+      setBrushPaintColor(hex);
+      return;
+    }
     switch (selectionMode) {
       case 'current':
       case 'multi-select':

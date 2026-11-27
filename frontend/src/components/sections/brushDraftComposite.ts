@@ -15,18 +15,19 @@ export interface BrushPoint {
 }
 
 /**
- * 清空画布并把多笔路径画成同一个不透明粉色蒙版。
+ * 清空画布并把多笔路径画成同一个不透明蒙版（默认粉色）。
  * 透明度不在这里逐笔计算，而由承载画布的 DOM 元素统一施加一次；因此同一笔
- * 自交、不同笔反复覆盖都只得到同一种不透明粉色，最终显示透明度始终一致。
- * Clears the canvas and renders every path into one opaque pink mask. Opacity
- * is applied once by the canvas DOM element, so self-intersections and overlap
- * between strokes never accumulate alpha.
+ * 自交、不同笔反复覆盖都只得到同一种不透明颜色，最终显示透明度始终一致。
+ * Clears the canvas and renders every path into one opaque mask (pink by
+ * default). Opacity is applied once by the canvas DOM element, so
+ * self-intersections and overlap between strokes never accumulate alpha.
  */
 export function drawBrushStrokes(
   context: CanvasRenderingContext2D,
   strokes: readonly (readonly BrushPoint[])[],
   currentStroke: readonly BrushPoint[],
   diameterPx: number,
+  color: string = BRUSH_STROKE_COLOR,
 ): void {
   const { width, height } = context.canvas;
   context.clearRect(0, 0, width, height);
@@ -35,8 +36,8 @@ export function drawBrushStrokes(
   context.save();
   context.globalAlpha = 1;
   context.globalCompositeOperation = 'source-over';
-  context.strokeStyle = BRUSH_STROKE_COLOR;
-  context.fillStyle = BRUSH_STROKE_COLOR;
+  context.strokeStyle = color;
+  context.fillStyle = color;
   context.lineWidth = diameterPx;
   context.lineCap = 'round';
   context.lineJoin = 'round';

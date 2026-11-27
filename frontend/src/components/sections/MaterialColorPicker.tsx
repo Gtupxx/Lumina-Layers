@@ -32,6 +32,8 @@ export default function MaterialColorPicker() {
   const error = useConverterStore((s) => s.materialSuggestionsError);
   const fetchSuggestions = useConverterStore((s) => s.fetchMaterialSuggestions);
   const selectionMode = useConverterStore((s) => s.selectionMode);
+  const selectionTool = useConverterStore((s) => s.selectionTool);
+  const setBrushPaintColor = useConverterStore((s) => s.setBrushPaintColor);
   const selectedColors = useConverterStore((s) => s.selectedColors);
   const selectedRegions = useConverterStore((s) => s.selectedRegions);
   const replacePreviewLoading = useConverterStore((s) => s.replacePreviewLoading);
@@ -114,6 +116,12 @@ export default function MaterialColorPicker() {
   const handleSubmitTarget = useCallback(
     async (normalizedTarget: string) => {
       if (!hasMaterials) return;
+      if (selectionTool === "brush-paint") {
+        // Paint tool: the typed target only chooses the brush colour.
+        setBrushPaintColor(normalizedTarget.replace(/^#/, "").toLowerCase());
+        await fetchSuggestions(normalizedTarget);
+        return;
+      }
       await fetchSuggestions(normalizedTarget);
       const nextState = useConverterStore.getState();
       const firstSuggestion =
@@ -131,6 +139,8 @@ export default function MaterialColorPicker() {
     [
       fetchSuggestions,
       hasMaterials,
+      selectionTool,
+      setBrushPaintColor,
       stagePendingReplacement,
       setPendingReplacement,
     ],
@@ -139,10 +149,16 @@ export default function MaterialColorPicker() {
   const handleSuggestionClick = useCallback(
     (item: MaterialColorSuggestionItem) => {
       if (replacePreviewLoading) return;
+      if (selectionTool === "brush-paint") {
+        setBrushPaintColor(item.hex.replace(/^#/, "").toLowerCase());
+        return;
+      }
       stagePendingReplacement(item.hex, { requireSource: false });
     },
     [
       replacePreviewLoading,
+      selectionTool,
+      setBrushPaintColor,
       stagePendingReplacement,
     ],
   );

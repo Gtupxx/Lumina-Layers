@@ -30,6 +30,7 @@ import {
   mutateEditorSelection as apiMutateEditorSelection,
   mutateFreeColors as apiMutateFreeColors,
   regionReplace as apiRegionReplace,
+  regionReplaceBrush as apiRegionReplaceBrush,
   regionReplaceBatch as apiRegionReplaceBatch,
   regionRequantize as apiRegionRequantize,
   replaceColor as apiReplaceColor,
@@ -1594,6 +1595,7 @@ function buildPreviewSessionResetState(
     selectionDocument: null,
     pendingSelectionMutations: [],
     brushSizePx: 24,
+    brushPaintColor: null,
     pendingReplacement: null,
     preview_width_mm: null,
     preview_height_mm: null,
@@ -2133,6 +2135,7 @@ export const DEFAULT_STATE: ConverterState = {
   selectionDocument: null,
   pendingSelectionMutations: [],
   brushSizePx: 24,
+  brushPaintColor: null,
   colorRangeTolerance: DEFAULT_COLOR_RANGE_TOLERANCE,
   selectedColors: new Set<string>(),
   regionData: null,
@@ -4316,6 +4319,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       set({ brushSizePx: Math.max(1, Math.min(512, Math.round(size))) });
     },
 
+    setBrushPaintColor: (hex: string | null) => {
+      const normalized = normalizeHexNoHash(hex);
+      set({ brushPaintColor: normalized ? normalized.toLowerCase() : null });
+    },
+
     setColorRangeTolerance: (tolerance: number) => {
       const finite = Number.isFinite(tolerance) ? tolerance : DEFAULT_COLOR_RANGE_TOLERANCE;
       set({
@@ -4889,6 +4897,88 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           replacePreviewLoading: false,
           error: visibleConverterError(err, "区域颜色替换失败"),
         });
+      }
+    },
+
+    applyBrushPaint: async (newHex, strokes, radius) => {
+      const state = _get();
+      const sid = state.sessionId;
+      if (!sid) {
+        set({ error: "请先预览图片" });
+        return false;
+      }
+      const usableStrokes = strokes
+        .map((stroke) => stroke.map((point) => ({ x: point.x, y: point.y })))
+        .filter((stroke) => stroke.length > 0);
+      if (usableStrokes.length === 0) return false;
+      const contentReservation = acquireContentCommitTurn(sid);
+      if (
+        !contentReservation.readyImmediately &&
+        !(await contentReservation.ready)
+      ) {
+        releaseContentCommit(contentReservation, false);
+        return false;
+      }
+      const current = _get();
+      if (current.sessionId !== sid) {
+        releaseContentCommit(contentReservation, false);
+        return false;
+      }
+      const previewCommit = captureReplacementPreviewCommit(
+        current,
+        contentReservation,
+      );
+      set({ replacePreviewLoading: true, error: null });
+      try {
+        const response = await apiRegionReplaceBrush(
+          sid,
+          `#${newHex}`,
+          usableStrokes,
+          radius,
+          previewCommit.operationId,
+        );
+        if (!isCurrentReplacementPreviewCommit(_get(), previewCommit)) return false;
+        if (_get().sessionId !== sid) return false;
+        set((latest) => ({
+          previewImageUrl: normalizeResourceUrl(response.preview_url),
+          previewBaseImageUrl: normalizeResourceUrl(response.preview_url),
+          regionData: null,
+          replacePreviewLoading: false,
+          threemfDiskPath: null,
+          downloadUrl: null,
+          ...INVALIDATE_LAYER_IMAGES_AFTER_REPLACE,
+          ...dynamicMaterialResultState(response),
+          ...historyFlagsFromResponse(response),
+          ...selectionUpdatesFromResponse(latest, sid, response.selection),
+          ...(response.preview_glb_url
+            ? { previewGlbUrl: normalizeResourceUrl(response.preview_glb_url) }
+            : {}),
+          ...(response.color_contours
+            ? { colorContours: response.color_contours }
+            : {}),
+          // Live count: overlapping edits must not overwrite each other.
+          regionReplacementCount: latest.regionReplacementCount + 1,
+        }));
+        _get()._pollAsyncGlb();
+        return true;
+      } catch (err) {
+        const settlement = await settleReplacementPreviewError(
+          _get(),
+          previewCommit,
+          _get,
+          (partial) => set(partial),
+          err,
+          "画笔涂色失败",
+        );
+        if (!settlement.active || settlement.committed || settlement.unknown) {
+          return settlement.committed;
+        }
+        if (_get().sessionId !== sid) return false;
+        set({
+          replacePreviewLoading: false,
+          error: visibleConverterError(err, "画笔涂色失败"),
+        });
+        return false;
       }
     },
 
@@ -7185,6 +7275,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           selectionDocument: null,
           pendingSelectionMutations: [],
           brushSizePx: state.brushSizePx,
+          brushPaintColor: state.brushPaintColor,
           selectionBlinkEnabled: false,
           selectedGradientRegions: [],
           pendingReplacement: null,

@@ -323,4 +323,23 @@ describe("SelectionToolPicker", () => {
     });
     expect(screen.getByTestId("color-range-tolerance-control")).toBeInTheDocument();
   });
+
+  it("exposes the paint tool and its colour control", () => {
+    useConverterStore.setState({ ...DEFAULT_STATE, selectionTool: "point" });
+    render(<SelectionToolPicker />);
+    const paintTool = screen.getByRole("button", { name: /画笔改色|Paint brush/ });
+    expect(screen.queryByTestId("brush-paint-color-control")).toBeNull();
+
+    act(() => {
+      fireEvent.click(paintTool);
+    });
+    expect(useConverterStore.getState().selectionTool).toBe("brush-paint");
+    expect(useConverterStore.getState().selectionMode).toBe("multi-select");
+    expect(screen.getByTestId("brush-paint-color-control")).toBeInTheDocument();
+
+    act(() => {
+      useConverterStore.getState().setBrushPaintColor("#ABCDEF");
+    });
+    expect(useConverterStore.getState().brushPaintColor).toBe("abcdef");
+  });
 });

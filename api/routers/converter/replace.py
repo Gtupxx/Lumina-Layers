@@ -143,6 +143,7 @@ from api.selection_state import (
     mutate_same_color_toggle,
     pack_applied_region_mask,
     persist_selection_mask,
+    rasterize_brush_stroke,
     resolve_selection_mask,
     resolve_recipe_override_masks,
     selection_lock,
@@ -3241,7 +3242,55 @@ def region_replace(
         mask_source: str = "click"
         gradient_group_idx = request.gradient_group_index
         gradient_region_idx = request.gradient_region_index
-        if request.selection_revision is not None:
+        if request.brush_strokes is not None:
+            # Brush paint: rasterise the painted strokes in image space so the
+            # replacement touches exactly the painted pixels. Intersecting with
+            # mask_solid keeps transparent/Air pixels untouched.
+            if request.brush_radius is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Brush paint requires brush_radius.",
+                )
+            if request.selection_revision is not None or gradient_group_idx is not None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Brush paint accepts only brush_strokes and brush_radius.",
+                )
+            strokes = [
+                [(point.x, point.y) for point in stroke]
+                for stroke in request.brush_strokes
+            ]
+            if not strokes or any(not stroke for stroke in strokes):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Brush paint requires at least one non-empty stroke.",
+                )
+            if sum(len(stroke) for stroke in strokes) > 10000:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Brush paint accepts at most 10000 points.",
+                )
+            brush_mask = np.zeros((img_h, img_w), dtype=bool)
+            try:
+                for stroke in strokes:
+                    brush_mask |= rasterize_brush_stroke(
+                        (img_h, img_w), stroke, request.brush_radius,
+                    )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            solid_mask = cache.get("mask_solid")
+            if solid_mask is not None:
+                solid_arr = np.asarray(solid_mask, dtype=bool)
+                if solid_arr.shape == brush_mask.shape:
+                    brush_mask &= solid_arr
+            if not brush_mask.any():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Brush paint covers no printable pixels.",
+                )
+            region_mask = brush_mask
+            mask_source = "brush"
+        elif request.selection_revision is not None:
             mask_source = "selection"
             try:
                 region_mask = resolve_selection_mask(

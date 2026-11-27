@@ -50,7 +50,12 @@ export type SelectionMode =
   | "multi-select"
   | "region";
 
-export type SelectionTool = "same-color" | "color-range" | "point" | "brush";
+export type SelectionTool =
+  | "same-color"
+  | "color-range"
+  | "point"
+  | "brush"
+  | "brush-paint";
 
 export type SelectionDocument = SelectionDocumentResponse;
 
@@ -271,6 +276,13 @@ export interface ConverterViewState {
   selectionMode: SelectionMode;
   selectionTool: SelectionTool;
   brushSizePx: number;
+  /**
+   * Target colour painted by the ``brush-paint`` tool. Chosen by clicking a
+   * palette colour while the paint tool is active; ``null`` means no colour
+   * has been picked yet.
+   * 画笔涂色工具的目标色；在画笔涂色工具下点击调色板颜色时写入。
+   */
+  brushPaintColor: string | null;
   colorRangeTolerance: number;
   selectionBlinkEnabled: boolean;
 }
@@ -642,6 +654,8 @@ export interface ConverterActions {
   setSelectionMode: (mode: SelectionMode) => void;
   setSelectionTool: (tool: SelectionTool) => void;
   setBrushSizePx: (size: number) => void;
+  /** Pick or clear the ``brush-paint`` target colour. */
+  setBrushPaintColor: (hex: string | null) => void;
   setColorRangeTolerance: (tolerance: number) => void;
   hydrateSelectionDocument: () => Promise<void>;
   applySelectionMutation: (input: SelectionMutationInput) => Promise<boolean>;
@@ -654,6 +668,16 @@ export interface ConverterActions {
   setSelectionBlinkEnabled: (enabled: boolean) => void;
   toggleSelectionBlink: () => void;
   applyRegionReplace: (newHex: string) => Promise<void>;
+  /**
+   * Recolour exactly the pixels covered by painted brush strokes.
+   * Resolves ``true`` when the edit was committed.
+   * 按画笔笔迹涂色：只改笔迹覆盖的像素。
+   */
+  applyBrushPaint: (
+    newHex: string,
+    strokes: Array<Array<{ x: number; y: number }>>,
+    radius: number,
+  ) => Promise<boolean>;
   applyCustomRecipeOverride: (
     regionIds: string[],
     recipe: number[],

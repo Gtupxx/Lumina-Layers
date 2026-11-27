@@ -1399,7 +1399,7 @@ class RegionReplaceRequest(BaseModel):
     替换选中连通区域颜色的请求模型。
 
     Used by ``POST /api/converter/region-replace`` to replace the colour
-    inside a spatially confined mask with a target colour. Supports two
+    inside a spatially confined mask with a target colour. Supports three
     mask-source modes:
 
     - **Click-detected region** (legacy). The endpoint reads the mask stored
@@ -1411,9 +1411,12 @@ class RegionReplaceRequest(BaseModel):
       the Gradient Groups panel apply a target colour only inside a single
       banded sub-region, without polluting other regions that happen to
       share the same quantised hex.
+    - **Brush paint** (new). When ``brush_strokes`` + ``brush_radius`` are
+      provided, the mask is rasterised from those strokes, so the brush can
+      recolour exactly the pixels it painted instead of whole components.
 
     用于 ``POST /api/converter/region-replace``：把一个空间受限 mask 内的
-    像素替换为目标色。支持两种 mask 来源：
+    像素替换为目标色。支持三种 mask 来源：
 
     - **点击检测的区域**（legacy）：从 session_data["selected_region_mask"]
       读取（需要先调 region-detect）。
@@ -1421,6 +1424,8 @@ class RegionReplaceRequest(BaseModel):
       ``gradient_region_index`` 时，从缓存的 per-pixel region_id_map
       现场生成 mask。用于"仅在这一个渐变区域内换色"的场景，避免污染
       共用同一量化 hex 的其它区域。
+    - **画笔涂色**（新）：传入 ``brush_strokes`` + ``brush_radius`` 时，
+      由笔画现场栅格化生成 mask，只涂笔画覆盖的像素。
 
     Exactly one source must be usable: if both gradient indices are given
     together, they take precedence over the click-detected mask.
@@ -1461,6 +1466,23 @@ class RegionReplaceRequest(BaseModel):
         None,
         ge=0,
         description="统一编辑选区版本；提供时优先使用共享 selection mask",
+    )
+    brush_radius: float | None = Field(
+        None,
+        gt=0,
+        le=4096,
+        description=(
+            "画笔涂色半径（图像像素）；与 brush_strokes 一起使用时，mask 由"
+            "笔画现场栅格化生成 / Brush paint radius in image pixels"
+        ),
+    )
+    brush_strokes: list[list[SelectionPoint]] | None = Field(
+        None,
+        max_length=10000,
+        description=(
+            "画笔涂色的笔画点列（图像像素坐标）；提供时 mask 由笔画栅格化生成，"
+            "只涂笔画覆盖的实体像素 / Brush paint strokes in image pixel space"
+        ),
     )
     operation_id: str | None = Field(None, max_length=128, description="编辑操作 ID")
 

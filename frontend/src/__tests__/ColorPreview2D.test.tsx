@@ -945,6 +945,73 @@ describe('ColorPreview2D hover inspector', () => {
     expect(screen.queryByRole('button', { name: 'selection_brush_apply' })).toBeNull();
   });
 
+  it('applies brush-paint strokes with the picked palette colour', async () => {
+    const applyBrushPaint = vi.fn(async () => true);
+    const applySelectionMutation = vi.fn(async () => true);
+    useConverterStore.setState({
+      selectionMode: 'multi-select', selectionTool: 'brush-paint', brushSizePx: 12,
+      brushPaintColor: 'ff0000',
+      applyBrushPaint, applySelectionMutation, selectionDocument: null,
+    });
+    render(<ColorPreview2D />);
+    const container = screen.getByTestId('color-preview-2d-container');
+    mockPreviewRect(container);
+    flushPendingImages('/preview.png');
+
+    paintBrushStroke(container, 61, [80, 60], [110, 60]);
+    paintBrushStroke(container, 62, [230, 180], [260, 180]);
+    // Drafts alone never touch the backend.
+    expect(applyBrushPaint).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'selection_brush_paint_apply' }));
+    });
+
+    expect(applyBrushPaint).toHaveBeenCalledExactlyOnceWith(
+      'ff0000',
+      [
+        [{ x: 10, y: 20 }, { x: 20, y: 20 }],
+        [{ x: 60, y: 60 }, { x: 70, y: 60 }],
+      ],
+      2,
+    );
+    expect(applySelectionMutation).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'selection_brush_paint_apply' })).toBeNull();
+  });
+
+  it('disables brush-paint apply until a palette colour is chosen', () => {
+    useConverterStore.setState({
+      selectionMode: 'multi-select', selectionTool: 'brush-paint', brushSizePx: 12,
+      brushPaintColor: null,
+      applyBrushPaint: vi.fn(async () => true), selectionDocument: null,
+    });
+    render(<ColorPreview2D />);
+    const container = screen.getByTestId('color-preview-2d-container');
+    mockPreviewRect(container);
+    flushPendingImages('/preview.png');
+
+    paintBrushStroke(container, 71, [80, 60], [110, 60]);
+    expect(screen.getByRole('button', { name: 'selection_brush_paint_apply' })).toBeDisabled();
+    act(() => { useConverterStore.getState().setBrushPaintColor('00ff00'); });
+    expect(screen.getByRole('button', { name: 'selection_brush_paint_apply' })).toBeEnabled();
+  });
+
+  it('treats a palette click as the brush colour while the paint tool is active', () => {
+    useConverterStore.setState({
+      source_version: 'legacy',
+      selectionTool: 'brush-paint',
+      selectionMode: 'multi-select',
+      lutColors: [{ hex: '#ff0000', rgb: [255, 0, 0] }],
+      lutColorsLutName: '', lutColorsLoading: false,
+      palette: [], lutColorCards: [],
+      selectedColor: null, pendingReplacement: null, brushPaintColor: null,
+    });
+    render(<LutColorGrid />);
+    fireEvent.click(screen.getByRole('button', { name: 'lut_grid_color_label' }));
+
+    expect(useConverterStore.getState().brushPaintColor).toBe('ff0000');
+    expect(useConverterStore.getState().pendingReplacement).toBeNull();
+  });
+
   it('keeps failed brush drafts and preserves later strokes when an earlier submission succeeds', async () => {
     let resolveFirst: (succeeded: boolean) => void = () => {};
     let resolveSecond: (succeeded: boolean) => void = () => {};
