@@ -168,6 +168,29 @@ describe("ColorQuickReplacePanel", () => {
     expect(within(items[1]).queryByTestId("quick-replace-in-image")).toBeNull();
   });
 
+  it("feeds the right-side target picker into the brush colour while painting", async () => {
+    useConverterStore.setState({
+      ...DEFAULT_STATE,
+      sessionId: "s1",
+      source_version: "legacy",
+      selectionDocument: null,
+      selectionTool: "brush-paint",
+      brushPaintColor: null,
+    });
+    await renderPanel();
+
+    fireEvent.change(screen.getByTestId("quick-replace-target-hex"), {
+      target: { value: "#12AB34" },
+    });
+
+    expect(useConverterStore.getState().brushPaintColor).toBe("12ab34");
+    // Paint mode hides the replace controls — this colour only paints.
+    expect(screen.queryByRole("button", { name: REPLACE_BUTTON_NAME })).toBeNull();
+    expect(
+      screen.getByText(/这里的颜色会作为画笔颜色|becomes the brush colour/),
+    ).toBeInTheDocument();
+  });
+
   it("refetches suggestions when an edit changes the image content", async () => {
     await renderPanel();
     expect(fetchSimilarRecipes).toHaveBeenCalledTimes(1);
@@ -341,5 +364,9 @@ describe("SelectionToolPicker", () => {
       useConverterStore.getState().setBrushPaintColor("#ABCDEF");
     });
     expect(useConverterStore.getState().brushPaintColor).toBe("abcdef");
+
+    // The brush slider must reach 1 px so single-pixel painting is possible.
+    const slider = screen.getByRole("slider", { name: /画笔大小|Brush size/ });
+    expect(slider).toHaveAttribute("min", "1");
   });
 });

@@ -2553,16 +2553,20 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Paint brush",
   },
   selection_brush_paint_hint: {
-    zh: "先在调色板选择目标颜色，再直接涂改对应像素",
-    en: "Pick a palette colour first, then paint those pixels directly",
+    zh: "在右侧取色器选择颜色，再直接涂改对应像素",
+    en: "Pick a colour in the colour picker on the right, then paint pixels directly",
   },
   selection_brush_paint_color: {
     zh: "画笔颜色 {hex}",
     en: "Paint colour {hex}",
   },
   selection_brush_paint_pick_hint: {
-    zh: "点击调色板颜色选择画笔颜色",
-    en: "Click a palette colour to choose the paint colour",
+    zh: "在右侧取色器选择画笔颜色",
+    en: "Pick the brush colour in the colour picker on the right",
+  },
+  selection_brush_paint_uses_target_color: {
+    zh: "当前为画笔改色：这里的颜色会作为画笔颜色",
+    en: "Paint brush active: this colour becomes the brush colour",
   },
   selection_brush_paint_clear_color: {
     zh: "清除画笔颜色",

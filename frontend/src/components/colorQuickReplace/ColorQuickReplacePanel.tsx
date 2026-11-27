@@ -53,7 +53,7 @@ function replaceSelectionWithExactColor(hex: string) {
 
 export default function ColorQuickReplacePanel() {
   const { t } = useI18n();
-  const { sessionId, palette, selectedLutInfo, sourceVersion, colorLayers, selectionDocument, busy } =
+  const { sessionId, palette, selectedLutInfo, sourceVersion, colorLayers, selectionDocument, busy, selectionTool, setBrushPaintColor } =
     useConverterStore(
       useShallow((s) => ({
         sessionId: s.sessionId,
@@ -63,8 +63,12 @@ export default function ColorQuickReplacePanel() {
         colorLayers: s.color_layers,
         selectionDocument: s.selectionDocument,
         busy: s.replacePreviewLoading,
+        selectionTool: s.selectionTool,
+        setBrushPaintColor: s.setBrushPaintColor,
       })),
     );
+
+  const brushPaintMode = selectionTool === "brush-paint";
 
   const [expanded, setExpanded] = useState(true);
   const [targetInput, setTargetInput] = useState("");
@@ -110,12 +114,25 @@ export default function ColorQuickReplacePanel() {
 
   const handleTargetChange = useCallback((value: string) => {
     setTargetInput(value);
-    if (normalizeReferenceHex(value)) setBasis("target");
-  }, []);
+    const normalized = normalizeReferenceHex(value);
+    if (normalized) {
+      setBasis("target");
+      // Paint brush: the right-side picker is the brush colour source.
+      // 画笔改色时，右侧取色器的颜色直接作为画笔颜色。
+      if (brushPaintMode) setBrushPaintColor(normalized);
+    }
+  }, [brushPaintMode, setBrushPaintColor]);
   const handleApply = useCallback((item: SimilarRecipeItem) => {
     void applySuggestionToSelection(item);
   }, []);
   const { eyedropperActive, toggleEyedropper } = useTargetEyedropper(handleTargetChange, expanded);
+
+  // Entering paint mode adopts an already-picked target colour, so the brush
+  // never starts with a stale or empty colour.
+  // 进入画笔改色时沿用右侧取色器已经选好的颜色。
+  useEffect(() => {
+    if (brushPaintMode && targetHex) setBrushPaintColor(targetHex);
+  }, [brushPaintMode, targetHex, setBrushPaintColor]);
 
   return (
     <section className={cx(cardClass, "color-tools-panel flex flex-col gap-3 px-4 py-3")} data-testid="color-quick-replace-panel">
@@ -134,7 +151,7 @@ export default function ColorQuickReplacePanel() {
 
       {expanded && (
         <>
-          {!hasSelection && (
+          {!hasSelection && !brushPaintMode && (
             <p className="text-[11px] leading-5 text-slate-500 dark:text-slate-400">
               {t("quick_replace_needs_selection")}
             </p>
@@ -154,6 +171,7 @@ export default function ColorQuickReplacePanel() {
             busy={busy}
             onApplyNearest={handleApply}
             onApplyExact={replaceSelectionWithExactColor}
+            brushPaintMode={brushPaintMode}
           />
           <div className={cardDividerClass} aria-hidden="true" />
           <section className="flex flex-col gap-2" aria-label={t("quick_replace_recipes_heading")}>

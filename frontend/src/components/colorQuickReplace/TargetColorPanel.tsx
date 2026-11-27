@@ -36,6 +36,12 @@ interface TargetColorPanelProps {
   busy: boolean;
   onApplyNearest: (item: SimilarRecipeItem) => void;
   onApplyExact: (hex: string) => void;
+  /**
+   * The paint brush owns target colour B: the picked colour becomes the brush
+   * colour, so the replace controls are hidden and a hint is shown instead.
+   * 画笔改色模式下 B 只作为画笔颜色，隐藏替换控件。
+   */
+  brushPaintMode?: boolean;
 }
 
 export default function TargetColorPanel({
@@ -53,6 +59,7 @@ export default function TargetColorPanel({
   busy,
   onApplyNearest,
   onApplyExact,
+  brushPaintMode = false,
 }: TargetColorPanelProps) {
   const { t } = useI18n();
   const imageColors = useMemo(
@@ -122,6 +129,11 @@ export default function TargetColorPanel({
           {t("quick_replace_eyedropper_active")}
         </p>
       )}
+      {brushPaintMode && (
+        <p className="text-[11px] text-slate-600 dark:text-slate-300" role="status">
+          {t("selection_brush_paint_uses_target_color")}
+        </p>
+      )}
       {showInvalid && (
         <p className="text-[11px] text-rose-600 dark:text-rose-300">{t("quick_replace_target_hex_invalid")}</p>
       )}
@@ -150,7 +162,7 @@ export default function TargetColorPanel({
         </div>
       )}
 
-      {targetHex && snapToPrintable && (
+      {targetHex && snapToPrintable && !brushPaintMode && (
         <div className={cx(wellPadClass, "flex flex-col gap-2")} data-testid="quick-replace-nearest-printable">
           <span className="text-[11px] text-slate-500 dark:text-slate-400">{t("quick_replace_nearest_printable")}</span>
           {nearest ? (
@@ -184,7 +196,7 @@ export default function TargetColorPanel({
         </div>
       )}
 
-      {targetHex && (
+      {targetHex && !brushPaintMode && (
         <Button
           label={t("quick_replace_replace_button")}
           variant="primary"

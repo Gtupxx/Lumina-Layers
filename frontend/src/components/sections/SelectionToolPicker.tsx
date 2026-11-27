@@ -80,11 +80,11 @@ export default function SelectionToolPicker() {
       )}
       {isBrushTool && (
         <Slider
-          className="col-span-full px-1"
-          label={t("selection_brush_size")}
-          min={2}
-          max={160}
-          step={1}
+        className="col-span-full px-1"
+        label={t("selection_brush_size")}
+        min={1}
+        max={160}
+        step={1}
           value={brushSizePx}
           onChange={setBrushSizePx}
           unit="px"
