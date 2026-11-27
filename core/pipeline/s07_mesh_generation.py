@@ -169,6 +169,18 @@ def _load_boundary_geometry(boundary_path: str | None):
     return geometry
 
 
+def _report_mesh_progress(ctx: dict, fraction: float, desc: str) -> None:
+    """Report S07 sub-progress on the global pipeline scale (0.45-0.60)."""
+    callback = ctx.get("progress")
+    if callback is None:
+        return
+    try:
+        value = min(max(float(fraction), 0.0), 1.0)
+        callback(0.45 + 0.15 * value, desc=f"S07 {desc}")
+    except Exception:
+        pass
+
+
 def run(ctx: dict) -> dict:
     """Generate multi-material 3D meshes with optional parallel execution.
     生成多材质 3D 网格，支持可选的并行执行。
@@ -302,6 +314,7 @@ def run(ctx: dict) -> dict:
     mat_timings = {}
     mesh_compute_elapsed = 0.0
     mesh_apply_elapsed = 0.0
+    _report_mesh_progress(ctx, 0.02, "生成材料网格... | Building material meshes...")
     if parallel_enabled:
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             future_map = {
@@ -315,15 +328,20 @@ def run(ctx: dict) -> dict:
                 ): mat_id
                 for mat_id in range(num_materials)
             }
-            for future in as_completed(future_map):
+            for completed, future in enumerate(as_completed(future_map), start=1):
                 mat_id = future_map[future]
                 try:
                     mesh_results[mat_id], mat_timings[mat_id] = future.result()
                     mesh_compute_elapsed += mat_timings[mat_id]
                 except (ValueError, TypeError, RuntimeError, OSError) as e:
                     mesh_errors[mat_id] = e
+                _report_mesh_progress(
+                    ctx,
+                    0.05 + 0.75 * completed / max(num_materials, 1),
+                    "生成材料网格... | Building material meshes...",
+                )
     else:
-        for mat_id in range(num_materials):
+        for completed, mat_id in enumerate(range(num_materials), start=1):
             try:
                 mesh_results[mat_id], mat_timings[mat_id] = _timed_generate_mesh(
                     mesher,
@@ -335,6 +353,11 @@ def run(ctx: dict) -> dict:
                 mesh_compute_elapsed += mat_timings[mat_id]
             except (ValueError, TypeError, RuntimeError, OSError) as e:
                 mesh_errors[mat_id] = e
+            _report_mesh_progress(
+                ctx,
+                0.05 + 0.75 * completed / max(num_materials, 1),
+                "生成材料网格... | Building material meshes...",
+            )
 
     if mesh_errors:
         for mat_id in sorted(mesh_errors):
@@ -356,6 +379,7 @@ def run(ctx: dict) -> dict:
             "Material mesh generation failed; refusing partial model export"
         ) from mesh_errors[min(mesh_errors)]
 
+    _report_mesh_progress(ctx, 0.85, "组装打印场景... | Assembling scene...")
     log_detail = num_materials <= 8
     preview_color_cache = {idx: preview_colors[idx] for idx in range(num_materials)}
     for mat_id in range(num_materials):
@@ -386,6 +410,8 @@ def run(ctx: dict) -> dict:
                         "duration_ms": round(_mt * 1000, 3),
                     },
                 )
+
+    _report_mesh_progress(ctx, 1.0, "网格生成完成 | Meshes ready")
 
     if _bench_enabled and _mesh_t0 is not None:
         _mesh_elapsed = time.perf_counter() - _mesh_t0

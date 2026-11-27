@@ -615,6 +615,7 @@ def generate_preview_cached(
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
     materials_dir: str | None = None,
+    progress=None,
 ):
     """Generate preview and cache data. Thin wrapper, delegates to coordinator.
     生成预览图和缓存数据。薄包装函数，委托给 coordinator。
@@ -682,6 +683,7 @@ def generate_preview_cached(
         "svg_hole_compensation_enabled": svg_hole_compensation_enabled,
         "svg_hole_max_area_mm2": svg_hole_max_area_mm2,
         "svg_hole_max_width_mm": svg_hole_max_width_mm,
+        "progress": progress,
     }
 
     ctx = run_preview_pipeline(ctx)

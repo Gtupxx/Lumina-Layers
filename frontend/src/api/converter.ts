@@ -1,4 +1,5 @@
 import apiClient, { type ApiRequestOptions } from "./client";
+import { progressHeaders } from "./progress";
 import type {
   ConvertPreviewRequest,
   ConvertGenerateRequest,
@@ -61,6 +62,7 @@ export async function convertPreview(
   params: ConvertPreviewRequest,
   signal?: AbortSignal,
   resources?: { lut?: File | null; materials?: File | null; editor?: File | null },
+  progressId?: string,
 ): Promise<PreviewResponse> {
   const fd = new FormData();
   fd.append("image", image);
@@ -84,6 +86,7 @@ export async function convertPreview(
     {
       timeout: 0,
       signal,
+      ...(progressId ? { headers: progressHeaders(progressId) } : {}),
     },
   );
   return response.data;
@@ -94,6 +97,7 @@ export async function convertGenerate(
   sessionId: string,
   params: ConvertGenerateRequest,
   preserveUploadFilenameFor3mf = false,
+  progressId?: string,
 ): Promise<GenerateResponse> {
   const response = await apiClient.post<GenerateResponse>(
     "/convert/generate",
@@ -102,7 +106,10 @@ export async function convertGenerate(
       preserve_upload_filename_for_3mf: preserveUploadFilenameFor3mf,
       params,
     },
-    { timeout: 0 },
+    {
+      timeout: 0,
+      ...(progressId ? { headers: progressHeaders(progressId) } : {}),
+    },
   );
   return response.data;
 }
@@ -347,6 +354,7 @@ export async function convertBatch(
   images: File[],
   params: BatchConvertParams,
   resources?: { lut?: File | null; materials?: File | null },
+  progressId?: string,
 ): Promise<BatchResponse> {
   const fd = new FormData();
   if (resources?.lut) fd.append("project_lut", resources.lut);
@@ -366,6 +374,7 @@ export async function convertBatch(
   }
   const response = await apiClient.post<BatchResponse>("/convert/batch", fd, {
     timeout: 0,
+    ...(progressId ? { headers: progressHeaders(progressId) } : {}),
   });
   return response.data;
 }

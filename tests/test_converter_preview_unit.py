@@ -2249,6 +2249,7 @@ class TestSvgLargeFormatWarnings:
             result = asyncio.run(
                 convert_preview(
                     image=upload,
+                    http_request=MagicMock(headers={}),
                     source_kind="legacy_single",
                     lut_name="test_lut",
                     material_type=None,

@@ -1,5 +1,6 @@
 import type { PresetNameError, SavePresetResult, PresetOptions } from "../conversionPreferences";
 import type { ApiRequestOptions } from "../../api/client";
+import type { ConversionProgressSnapshot } from "../../api/progress";
 import type {
   AutoHeightMode,
   BatchPreviewItem,
@@ -462,6 +463,9 @@ export interface ConverterRuntimeState {
   batchLoading: boolean;
   batchResult: BatchResponse | null;
   batchPreviewItems: BatchPreviewItem[];
+
+  /** Live conversion progress polled from the backend while busy. */
+  conversionProgress: ConversionProgressSnapshot | null;
 
   // 颜色替换预览
   replacePreviewLoading: boolean;

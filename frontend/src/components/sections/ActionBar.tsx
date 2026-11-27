@@ -6,6 +6,7 @@ import { useSettingsStore } from "../../stores/settingsStore"
 import { supportsExternalSpool } from "../../stores/converter/nativeMaterialSelection"
 import { cardDividerClass } from "../ui/panelPrimitives"
 import BatchResultSummary from "../ui/BatchResultSummary"
+import ConversionProgressBar from "../ui/ConversionProgressBar"
 import LayerMaskViewerDialog from "../ui/LayerMaskViewerDialog"
 import BedSizeSelector from "./BedSizeSelector"
 import SlicerSelector from "./SlicerSelector"
@@ -69,6 +70,7 @@ export default function ActionBar() {
   const batchFiles = useConverterStore((s) => s.batchFiles)
   const batchLoading = useConverterStore((s) => s.batchLoading)
   const batchResult = useConverterStore((s) => s.batchResult)
+  const conversionProgress = useConverterStore((s) => s.conversionProgress)
   const submitBatch = useConverterStore((s) => s.submitBatch)
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
@@ -351,6 +353,12 @@ export default function ActionBar() {
           </div>
         </div>
       )}
+
+      <ConversionProgressBar
+        snapshot={conversionProgress}
+        active={batchMode ? batchLoading : (isGenerating || isLoading)}
+        batchMode={batchMode}
+      />
 
       {downloadUrl &&
         generateWarnings.includes("wipe_tower_manual_adjustment_required") && (

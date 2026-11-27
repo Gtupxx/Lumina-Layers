@@ -38,6 +38,16 @@ _TILE_COVER_CANVAS_CACHE: dict = {}
 _TILE_COVER_CANVAS_CACHE_MAX = 4
 
 
+def _progress_callback(progress_path: str | None):
+    """Build the worker-side progress callback for a per-item JSONL file."""
+
+    if not progress_path:
+        return None
+    from api.progress_tracking import ProgressFileWriter
+
+    return ProgressFileWriter(progress_path)
+
+
 class LargeFormatCachedAnalysisError(RuntimeError):
     """A native SVG cached analysis artifact is unreadable or incompatible.
 
@@ -492,6 +502,7 @@ def worker_generate_preview(
     svg_hole_max_area_mm2: float = 0.5,
     svg_hole_max_width_mm: float = 0.1,
     materials_dir: str | None = None,
+    progress_path: str | None = None,
 ) -> dict:
     """Execute preview generation in a worker process.
     在工作进程中执行预览生成。
@@ -619,6 +630,7 @@ def worker_generate_preview(
             material_max_layer_count=material_max_layer_count,
             material_delta_e00_tolerance=material_delta_e00_tolerance,
             replacement_regions=replacement_regions,
+            progress=_progress_callback(progress_path),
         )
     except (
         ValueError,
@@ -957,6 +969,7 @@ def worker_batch_convert_item(
     outline_width: float = 2.0,
     external_spool_material: str | None = None,
     materials_dir: str | None = None,
+    progress_path: str | None = None,
 ) -> dict:
     """Execute a single batch conversion item in a worker process.
     在工作进程中执行单个批量转换项。
@@ -1114,6 +1127,7 @@ def worker_batch_convert_item(
         enable_outline=enable_outline,
         outline_width=outline_width,
         batch_preview=True,
+        progress=_progress_callback(progress_path),
     )
 
     # Conversion failure surfaces as no 3MF; keep the legacy contract
@@ -1258,6 +1272,7 @@ def worker_generate_model(
     image_path: str,
     lut_path: str,
     params: dict,
+    progress_path: str | None = None,
 ) -> dict:
     """Execute 3MF model generation in a worker process.
     在工作进程中执行 3MF 模型生成。
@@ -1352,6 +1367,7 @@ def worker_generate_model(
             image_path=image_path,
             lut_path=lut_path,
             export_transform_metadata=export_transform_metadata,
+            progress=_progress_callback(progress_path),
             **normalized_params,
         )
     except (

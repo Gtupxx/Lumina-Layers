@@ -5,6 +5,7 @@ import { previewResultState } from "./previewResult";
 import { installConverterDocumentHistory } from "./documentHistory";
 import { createDocumentCommandWrapper } from "./documentCommands";
 import { externalSpoolPaletteKey } from "./nativeMaterialSelection";
+import { createProgressId, startProgressPoller } from "../../api/progress";
 import { subscribeWithSelector } from "zustand/middleware";
 import { trackLuminaEvent } from "../../analytics/umami";
 import {
@@ -2122,6 +2123,7 @@ export const DEFAULT_STATE: ConverterState = {
   batchLoading: false,
   batchResult: null,
   batchPreviewItems: [],
+  conversionProgress: null,
   replacePreviewLoading: false,
   originalPreviewUrl: null,
   previewBaseImageUrl: null,
@@ -7071,12 +7073,28 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           enable_outline: previewParams.enable_outline,
           outline_width: previewParams.outline_width,
         });
-        const response = await apiConvertPreview(
-          imageFile,
-          previewParams,
-          signal,
-          { ...boundProjectResources(state), editor: editorFile },
-        );
+        const response = await (async () => {
+          const progressId = createProgressId();
+          const poller = startProgressPoller({
+            progressId,
+            signal,
+            onUpdate: (snapshot) => {
+              if (snapshot.kind === "single") set({ conversionProgress: snapshot });
+            },
+          });
+          try {
+            return await apiConvertPreview(
+              imageFile,
+              previewParams,
+              signal,
+              { ...boundProjectResources(state), editor: editorFile },
+              progressId,
+            );
+          } finally {
+            poller.stop();
+            set({ conversionProgress: null });
+          }
+        })();
         freshSessionId = response.session_id;
         if (isStalePreviewRequest()) {
           return;
@@ -8220,7 +8238,7 @@ export const converterDocumentHistory = installConverterDocumentHistory(useConve
     nativeBrandGroups: portableBrand ? [...current.nativeBrandGroups.filter(brand => brand.brand_key !== portableBrand.brand_key), portableBrand] : current.nativeBrandGroups,
     imagePreviewUrl: document.imageFile ? (isRawFileConverter(document.imageFile) ? sources.imagePreviewUrl : URL.createObjectURL(document.imageFile)) : null,
     modelSurfacePreviewUrl: document.modelSurfaceFile ? URL.createObjectURL(document.modelSurfaceFile) : null,
-    isLoading: false, isGenerating: false, isCropping: false, batchLoading: false, batchResult: null, batchPreviewItems: [],
+    isLoading: false, isGenerating: false, isCropping: false, batchLoading: false, batchResult: null, batchPreviewItems: [], conversionProgress: null,
     cropModalOpen: false, historyBusy: false, replacePreviewLoading: false,
     contentCommitStatus: "idle", contentCommitOperationId: null, pendingSelectionMutations: [], pendingReplacement: null,
     modelSurfaceLoading: false, modelSurfaceSelecting: false, modelSurfaceError: null,

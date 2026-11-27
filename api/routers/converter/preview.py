@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Annotated
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from PIL import Image
 from pydantic import ValidationError
 
@@ -27,6 +27,11 @@ from api.errors import to_http_exception
 from api.file_bridge import ensure_png_tempfile, ndarray_to_png_bytes
 from api.file_registry import FileRegistry
 from api.project_resources import stage_project_resources, discard_project_resources
+from api.progress_tracking import (
+    PROGRESS_HEADER,
+    begin_progress,
+    normalize_progress_id,
+)
 from api.preview_response_payload import build_preview_response_palette
 from api.preview_cache_artifacts import (
     estimate_preview_cache_bytes,
@@ -949,6 +954,7 @@ async def crop_image(
 
 @router.post("/preview")
 async def convert_preview(
+    http_request: Request,
     image: UploadFile = File(..., description="输入图像"),
     project_lut: Annotated[UploadFile | None, File()] = None,
     project_materials: Annotated[UploadFile | None, File()] = None,
@@ -1284,46 +1290,63 @@ async def convert_preview(
             )
 
         _worker_t0 = time.perf_counter()
-        result, worker_pool_timing = await pool.submit_timed(
-            worker_generate_preview,
-            temp_path,
-            lut_path if material_source != "material_archive" else "__material_archive__",
-            target_width_mm,
-            color_mode,
-            modeling_mode,
-            color_layers,
-            layer_height_mm,
-            quantize_colors,
-            enable_cleanup,
-            enable_outline,
-            outline_width,
-            is_dark,
-            model_enable,
-            model_only,
-            model_threshold,
-            model_margin,
-            hue_weight,
-            chroma_gate,
-            use_lut_constrained,
-            material_source,
-            _selected_mats,
-            material_layer_count,
-            material_layer_height_mm,
-            material_grid_resolution,
-            auto_dynamic_range,
-            high_precision_3d_preview,
-            svg_pixels_per_mm,
-            parsed_replacement_regions,
-            _material_backing_index,
-            material_dynamic_layer_count_enabled,
-            material_min_layer_count,
-            material_max_layer_count,
-            material_delta_e00_tolerance,
-            svg_hole_compensation_enabled,
-            svg_hole_max_area_mm2,
-            svg_hole_max_width_mm,
-            project_resources.materials_dir if project_resources else None,
+        progress_session = begin_progress(
+            normalize_progress_id(http_request.headers.get(PROGRESS_HEADER)),
+            kind="single",
+            labels=[image.filename or "image"],
         )
+        progress_path = progress_session.item_path(0) if progress_session else None
+        if progress_session is not None:
+            progress_session.mark_started(0)
+        try:
+            result, worker_pool_timing = await pool.submit_timed(
+                worker_generate_preview,
+                temp_path,
+                lut_path if material_source != "material_archive" else "__material_archive__",
+                target_width_mm,
+                color_mode,
+                modeling_mode,
+                color_layers,
+                layer_height_mm,
+                quantize_colors,
+                enable_cleanup,
+                enable_outline,
+                outline_width,
+                is_dark,
+                model_enable,
+                model_only,
+                model_threshold,
+                model_margin,
+                hue_weight,
+                chroma_gate,
+                use_lut_constrained,
+                material_source,
+                _selected_mats,
+                material_layer_count,
+                material_layer_height_mm,
+                material_grid_resolution,
+                auto_dynamic_range,
+                high_precision_3d_preview,
+                svg_pixels_per_mm,
+                parsed_replacement_regions,
+                _material_backing_index,
+                material_dynamic_layer_count_enabled,
+                material_min_layer_count,
+                material_max_layer_count,
+                material_delta_e00_tolerance,
+                svg_hole_compensation_enabled,
+                svg_hole_max_area_mm2,
+                svg_hole_max_width_mm,
+                project_resources.materials_dir if project_resources else None,
+                *((progress_path,) if progress_path else ()),
+            )
+        except BaseException:
+            if progress_session is not None:
+                progress_session.mark_finished(0, failed=True)
+            raise
+        else:
+            if progress_session is not None:
+                progress_session.mark_finished(0)
         _t_worker = time.perf_counter() - _worker_t0
         worker_completed = True
     except MaterialArchiveUnavailableError as exc:

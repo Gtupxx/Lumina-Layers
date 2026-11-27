@@ -113,6 +113,22 @@ def _load_reused_preview_analysis(ctx: dict) -> tuple[np.ndarray, np.ndarray, np
     return matched_rgb, mask_solid, material_matrix
 
 
+def _stage_sub_progress(ctx: dict, base: float, span: float):
+    """Map an S02 sub-step fraction onto the global pipeline progress range."""
+    parent = ctx.get("progress")
+    if parent is None:
+        return None
+
+    def report(fraction: float, desc: str) -> None:
+        try:
+            value = min(max(float(fraction), 0.0), 1.0)
+        except (TypeError, ValueError):
+            return
+        parent(base + span * value, desc=f"S02 {desc}")
+
+    return report
+
+
 def run(ctx: dict) -> dict:
     """Process image through LuminaImageProcessor and extract results.
     通过 LuminaImageProcessor 处理图像并提取结果。
@@ -319,7 +335,8 @@ def run(ctx: dict) -> dict:
             modeling_mode=modeling_mode,
             quantize_colors=quantize_colors,
             blur_kernel=blur_kernel,
-            smooth_sigma=smooth_sigma
+            smooth_sigma=smooth_sigma,
+            progress=_stage_sub_progress(ctx, 0.05, 0.15),
         )
     except Exception as e:
         ctx['error'] = f"[ERROR] Image processing failed: {e}"

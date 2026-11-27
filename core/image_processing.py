@@ -137,6 +137,7 @@ class LuminaImageProcessor:
         self.enable_cleanup = True
         self._last_unique_colors = 0
         self._last_pixel_skip_count = 0
+        self._progress_callback = None
         lut_data = self._load_lut_data()
         self._apply_lut_data(lut_data)
         self.last_match_info = self._build_initial_match_info()
@@ -257,24 +258,34 @@ class LuminaImageProcessor:
         quantize_colors,
         blur_kernel=0,
         smooth_sigma=10,
+        progress=None,
     ):
         """Main image processing method.
-        主要图像处理方法。
+        主要图像处理方法.
+
+        Args:
+            progress: Optional ``callback(fraction, desc)`` reporting the
+                sub-steps of image processing. (可选的图像处理子步骤进度回调)
 
         Returns:
             dict with matched_rgb, material_matrix, mask_solid, dimensions,
                  pixel_scale, mode_info, quantized_image, debug_data
         """
         started = time.perf_counter()
+        self._progress_callback = progress
+        self._report_sub_progress(0.01, "读取并缩放图像... | Loading image...")
         self._log_processing_started(modeling_mode, blur_kernel, smooth_sigma, target_width_mm)
         img, target_w, target_h, px_scale, blur_kernel, smooth_sigma = self._load_and_resize_image(
             image_path, target_width_mm, modeling_mode, blur_kernel, smooth_sigma
         )
         rgb_arr, mask_transparent = self._extract_rgba_arrays(img)
+        self._report_sub_progress(0.10, "解析像素与透明通道... | Reading pixels...")
         rgb_arr = self._maybe_apply_auto_dynamic_range(rgb_arr)
+        self._report_sub_progress(0.16, "准备颜色匹配... | Preparing color matching...")
         matched_rgb, material_matrix, debug_data = self._run_mode_pipeline(
             modeling_mode, rgb_arr, target_h, target_w, quantize_colors, blur_kernel, smooth_sigma
         )
+        self._report_sub_progress(0.90, "清理孤立像素... | Cleaning up pixels...")
         matched_rgb, material_matrix = self._apply_cleanup(modeling_mode, matched_rgb, material_matrix)
         # Result contract keys: 'matched_rgb', 'material_matrix', 'mask_solid',
         # 'dimensions', 'pixel_scale', 'mode_info', 'quantized_image'.
@@ -289,8 +300,18 @@ class LuminaImageProcessor:
             rgb_arr,
             debug_data,
         )
+        self._report_sub_progress(1.0, "图像处理完成 | Image processed")
         self._log_processing_done(started, target_w, target_h, px_scale, modeling_mode)
         return result
+
+    def _report_sub_progress(self, fraction: float, desc: str) -> None:
+        callback = self._progress_callback
+        if callback is None:
+            return
+        try:
+            callback(fraction, desc)
+        except Exception:  # Progress reporting must never fail processing.
+            pass
 
     def _log_processing_started(self, modeling_mode, blur_kernel, smooth_sigma, target_width_mm):
         log.debug(
@@ -584,6 +605,7 @@ class LuminaImageProcessor:
         quantized_image, unique_colors, rgb_processed = self._prepare_high_fidelity_images(
             rgb_arr, quantize_colors, blur_kernel, smooth_sigma
         )
+        self._report_sub_progress(0.72, "匹配唯一颜色到 LUT... | Matching unique colors...")
         unique_indices = self._match_high_fidelity_unique_colors(unique_colors)
         matched_rgb, material_matrix = map_pixels_to_lut(
             quantized_image,
@@ -608,6 +630,7 @@ class LuminaImageProcessor:
         )
         rgb_processed = apply_bilateral_filter(rgb_arr, smooth_sigma)
         rgb_processed = apply_median_filter(rgb_processed, blur_kernel)
+        self._report_sub_progress(0.42, "双边滤波与量化... | Filtering and quantizing...")
         log.debug(
             "Sharpening skipped",
             extra={"event": "image_sharpening_skipped", "reason": "reduce_noise"},
@@ -619,6 +642,7 @@ class LuminaImageProcessor:
             lut_tree=self.kdtree if self.use_lut_constrained else None,
             use_lut_constrained=self.use_lut_constrained,
         )
+        self._report_sub_progress(0.68, "提取唯一颜色... | Extracting unique colors...")
         t0 = time.perf_counter()
         unique_colors = _unique_rgb_rows_fast(quantized_image.reshape(-1, 3))
         self._last_unique_colors = int(len(unique_colors))

@@ -23,7 +23,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from PIL import Image
 from pydantic import BaseModel, StrictBool, TypeAdapter, ValidationError
 
@@ -39,6 +39,11 @@ from api.preview_cache_artifacts import (
     get_preview_cache_metadata,
     hydrate_preview_cache,
     is_preview_cache_artifact_ref,
+)
+from api.progress_tracking import (
+    PROGRESS_HEADER,
+    begin_progress,
+    normalize_progress_id,
 )
 from api.replacement_history import replacement_history_lock
 from api.schemas.converter import (
@@ -1998,6 +2003,7 @@ def _validate_native_vector_relief_compatibility(
 
 @router.post("/generate")
 async def convert_generate(
+    http_request: Request,
     body: _GenerateBody,
     store: SessionStore = Depends(get_session_store),
     registry: FileRegistry = Depends(get_file_registry),
@@ -2664,13 +2670,26 @@ async def convert_generate(
 
     # 3. CPU computation offloaded to process pool (only paths and scalars)
     worker_t0 = time.perf_counter()
+    progress_session = begin_progress(
+        normalize_progress_id(http_request.headers.get(PROGRESS_HEADER)),
+        kind="single",
+        labels=[os.path.basename(image_path) or "image"],
+    )
+    progress_path = progress_session.item_path(0) if progress_session else None
+    if progress_session is not None:
+        progress_session.mark_started(0)
+    # The model-surface overlay path owns its own pipeline; only the standard
+    # generation worker consumes the progress file today.
+    submit_args = (image_path, lut_path, worker_params)
+    if worker_fn is worker_generate_model and progress_path:
+        submit_args = (*submit_args, progress_path)
+    progress_ok = False
     try:
         result, worker_pool_timing = await pool.submit_timed(
             worker_fn,
-            image_path,
-            lut_path,
-            worker_params,
+            *submit_args,
         )
+        progress_ok = True
     except _EXPORT_INPUT_ERRORS as exc:
         raise to_http_exception(exc, "3MF inputs") from exc
     except ModelSurfaceError as exc:
@@ -2698,6 +2717,9 @@ async def convert_generate(
             status_code=500,
             detail=MODEL_GENERATION_FAILED_DETAIL,
         ) from exc
+    finally:
+        if progress_session is not None:
+            progress_session.mark_finished(0, failed=not progress_ok)
     worker_elapsed = time.perf_counter() - worker_t0
 
     # 4. Result processing (I/O + FileRegistry, main thread)
@@ -4459,21 +4481,53 @@ async def _run_batch_uploads(
     pool: WorkerPoolManager,
     worker_args: tuple[object, ...],
     batch_run_id: str,
+    progress_session=None,
+    start_index: int = 0,
 ) -> list[dict | BaseException]:
     """Run one bounded group, keeping inputs alive until its workers finish.
     并行处理一组上传文件，保留输入直到工作进程完成，并清理取消后的输出。
     """
 
-    async def convert_upload(upload: UploadFile) -> dict:
+    async def convert_upload(upload: UploadFile, index: int) -> dict:
         temp_path: str | None = None
+        progress_path = (
+            progress_session.item_path(index) if progress_session is not None else None
+        )
+        if progress_session is not None:
+            progress_session.mark_started(index)
         try:
             temp_path = await ensure_png_tempfile(upload)
-            return await pool.submit(worker_batch_convert_item, temp_path, *worker_args)
+            submit_args = (
+                (*worker_args, progress_path)
+                if progress_path
+                else worker_args
+            )
+            result = await pool.submit(
+                worker_batch_convert_item,
+                temp_path,
+                *submit_args,
+            )
+            if progress_session is not None:
+                progress_session.mark_finished(
+                    index,
+                    failed=not (
+                        isinstance(result, dict)
+                        and bool(result.get("threemf_path"))
+                    ),
+                )
+            return result
+        except BaseException:
+            if progress_session is not None:
+                progress_session.mark_finished(index, failed=True)
+            raise
         finally:
             _remove_temp_path(temp_path)
 
     pending = asyncio.gather(
-        *(convert_upload(upload) for upload in uploads),
+        *(
+            convert_upload(upload, start_index + offset)
+            for offset, upload in enumerate(uploads)
+        ),
         return_exceptions=True,
     )
     try:
@@ -4653,6 +4707,7 @@ def _select_batch_preview_subset(
 
 @router.post("/batch")
 async def convert_batch(
+    http_request: Request,
     images: list[UploadFile] = File(..., description="批量图像"),
     project_revision_file_id: Annotated[str | None, Form(max_length=128)] = None,
     project_lut: Annotated[UploadFile | None, File()] = None,
@@ -5073,11 +5128,19 @@ async def convert_batch(
     )
     batch_size = max(1, int(pool.max_workers))
     workers_completed = False
+    progress_session = begin_progress(
+        normalize_progress_id(http_request.headers.get(PROGRESS_HEADER)),
+        kind="batch",
+        labels=[upload.filename or "image" for upload in images],
+    )
     try:
         for start in range(0, len(images), batch_size):
             batch_uploads = images[start : start + batch_size]
             outcomes = await _run_batch_uploads(
-                batch_uploads, pool=pool, worker_args=worker_args, batch_run_id=batch_run_id,
+                batch_uploads, pool=pool, worker_args=worker_args,
+                batch_run_id=batch_run_id,
+                progress_session=progress_session,
+                start_index=start,
             )
             # Own all sibling outputs before propagating any fatal error.
             intermediates.extend(_batch_intermediate_paths(outcomes))
@@ -5134,6 +5197,8 @@ async def convert_batch(
     except _EXPORT_INPUT_ERRORS as exc:
         raise to_http_exception(exc, "batch 3MF inputs") from exc
     finally:
+        if progress_session is not None:
+            progress_session.finish()
         # Release returned artifacts on cancellation or any fatal failure.
         if not workers_completed:
             _cleanup_intermediates(intermediates, batch_run_id)

@@ -173,6 +173,7 @@ class TestParameterAnnotations:
             "svg_hole_compensation_enabled", "svg_hole_max_area_mm2",
             "svg_hole_max_width_mm",
             "materials_dir",
+            "progress_path",
         }
         assert set(sig.parameters.keys()) == expected
 
@@ -186,7 +187,7 @@ class TestParameterAnnotations:
     def test_model_param_names(self) -> None:
         """Verify expected parameter names for worker_generate_model."""
         sig = inspect.signature(worker_generate_model)
-        expected = {"image_path", "lut_path", "params"}
+        expected = {"image_path", "lut_path", "params", "progress_path"}
         assert set(sig.parameters.keys()) == expected
 
     def test_large_format_svg_native_param_names(self) -> None:
@@ -331,8 +332,9 @@ def test_worker_generate_model_forwards_fridge_magnet_params_intact() -> None:
     assert {
         key: value
         for key, value in call_kwargs.items()
-        if key not in {"image_path", "lut_path", "export_transform_metadata"}
+        if key not in {"image_path", "lut_path", "export_transform_metadata", "progress"}
     } == params
+    assert call_kwargs["progress"] is None
     assert call_kwargs["export_transform_metadata"] == {
         "x_mirrored": True,
         "mirror_span_mm": 80.0,

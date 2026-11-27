@@ -9,6 +9,7 @@ import {
   convertGeneratePuzzle as apiConvertGeneratePuzzle,
   fetchExportMaterialSelection,
 } from "../../api/converter";
+import { createProgressId, startProgressPoller } from "../../api/progress";
 import type {
   BatchConvertParams,
   ColorReplacementItem,
@@ -167,6 +168,31 @@ function generationReplacements(state: ConverterState): ColorReplacementItem[] |
 
 function generationSourceIdentity(state: ConverterState): string {
   return JSON.stringify([buildConversionSourceParams(state), state.color_mode, state.enable_coating]);
+}
+
+/**
+ * Start polling backend conversion progress for one request.
+ * The poller is advisory only: stopping it never throws.
+ */
+function startConversionProgress(
+  set: (partial: Partial<ConverterState>) => void,
+  kind: "single" | "batch",
+): { progressId: string; stop: () => void } {
+  const progressId = createProgressId();
+  set({ conversionProgress: null });
+  const poller = startProgressPoller({
+    progressId,
+    onUpdate: (snapshot) => {
+      if (snapshot.kind === kind) set({ conversionProgress: snapshot });
+    },
+  });
+  return {
+    progressId,
+    stop: () => {
+      poller.stop();
+      set({ conversionProgress: null });
+    },
+  };
 }
 
 export function createGenerationActions(
@@ -798,11 +824,19 @@ export function createGenerationActions(
           recipe_override_count: state.recipe_overrides.length,
           free_color_count: state.free_color_set.size,
         });
-        const response = await apiConvertGenerate(
-          sessionId,
-          baseParams,
-          generateSettings.preserveUploadFilenameFor3mf,
-        );
+        const response = await (async () => {
+          const progress = startConversionProgress(set, "single");
+          try {
+            return await apiConvertGenerate(
+              sessionId,
+              baseParams,
+              generateSettings.preserveUploadFilenameFor3mf,
+              progress.progressId,
+            );
+          } finally {
+            progress.stop();
+          }
+        })();
         if (shouldIgnoreStaleGenerateResponse()) {
           return null;
         }
@@ -996,9 +1030,16 @@ export function createGenerationActions(
         const projectRevision = await freezeGenerationProject(projectSequence);
         if (projectRevision) params.project_revision_file_id = projectRevision;
         const resources = boundProjectResources(state);
-        const result = resources.lut || resources.materials
-          ? await apiConvertBatch(state.batchFiles, params, resources)
-          : await apiConvertBatch(state.batchFiles, params);
+        const result = await (async () => {
+          const progress = startConversionProgress(set, "batch");
+          try {
+            return resources.lut || resources.materials
+              ? await apiConvertBatch(state.batchFiles, params, resources, progress.progressId)
+              : await apiConvertBatch(state.batchFiles, params, undefined, progress.progressId);
+          } finally {
+            progress.stop();
+          }
+        })();
         if (!isCurrentBatchRequest()) return;
         const previewItems = (result.preview_items ?? [])
           .slice(0, BATCH_PREVIEW_BROWSER_SAFE_LIMIT)
