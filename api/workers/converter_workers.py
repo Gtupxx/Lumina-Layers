@@ -1860,6 +1860,9 @@ def worker_generate_large_format_svg_native(
                     worker_ctx.get("material_dynamic_layer_count_enabled", False)
                     and material_source == "material_archive"
                 ),
+                split_pixel_edits=bool(
+                    params.get("split_vector_pixel_edits", False)
+                ),
             )
         except (
             OSError,

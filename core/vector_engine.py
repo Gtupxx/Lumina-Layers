@@ -2937,6 +2937,91 @@ def _rasterize_geometry_roi_mask(
     )
 
 
+def _mask_region_geometry(
+    mask: np.ndarray,
+    *,
+    origin_xy: tuple[int, int],
+    coord_scale: float | tuple[float, float],
+    clip_geometry,
+):
+    """Convert an image-space pixel mask into a clipped vector geometry.
+
+    The mask comes from the preview raster grid, whose geometry→pixel mapping
+    truncates to ``int(geometry * coord_scale)``. Inverting it gives a region
+    that covers the painted pixels; ``clip_geometry`` keeps the result inside
+    the original shape so the painted record never grows past the SVG outline.
+    把预览栅格上的涂色像素反向映射回矢量坐标，并裁剪到原始形状内。
+    """
+
+    if mask is None or not np.any(mask):
+        return None
+    if isinstance(coord_scale, tuple):
+        scale_x, scale_y = float(coord_scale[0]), float(coord_scale[1])
+    else:
+        scale_x = scale_y = float(coord_scale)
+    if scale_x <= 0.0 or scale_y <= 0.0:
+        return None
+    contours, _hierarchy = cv2.findContours(
+        mask.astype(np.uint8),
+        cv2.RETR_EXTERNAL,
+        cv2.CHAIN_APPROX_SIMPLE,
+    )
+    if not contours:
+        return None
+    origin = np.asarray(origin_xy, dtype=np.float64)
+    polygons = []
+    for contour in contours:
+        points = contour.reshape(-1, 2).astype(np.float64)
+        if len(points) < 3:
+            continue
+        # Contour vertices sit on pixel centres, so the raw polygon covers one
+        # pixel less per side. Grow it by half a pixel (mitre corners keep the
+        # footprint rectangular) before scaling back to mm.
+        points = points + 0.5
+        try:
+            polygon = Polygon(points)
+            if not polygon.is_valid:
+                polygon = polygon.buffer(0)
+            polygon = polygon.buffer(0.5, join_style=2)
+        except (ValueError, ShapelyError):
+            continue
+        if polygon.is_empty or polygon.area <= 0.0:
+            continue
+        polygon = affinity.scale(
+            polygon,
+            xfact=1.0 / scale_x,
+            yfact=1.0 / scale_y,
+            origin=(0.0, 0.0),
+        )
+        polygon = affinity.translate(
+            polygon,
+            xoff=float(origin[0]) / scale_x,
+            yoff=float(origin[1]) / scale_y,
+        )
+        if polygon.is_empty or polygon.area <= 0.0:
+            continue
+        polygons.append(polygon)
+    if not polygons:
+        return None
+    try:
+        region = unary_union(polygons)
+    except (ValueError, ShapelyError):
+        return None
+    if region.is_empty:
+        return None
+    try:
+        clipped = region.intersection(clip_geometry)
+    except (ValueError, ShapelyError):
+        return None
+    if clipped.is_empty:
+        return None
+    clipped = make_valid(clipped) if not clipped.is_valid else clipped
+    clipped = clipped.buffer(0) if not clipped.is_valid else clipped
+    if clipped.is_empty:
+        return None
+    return clipped
+
+
 def _material_stack_rows_for_legacy_vote(stacks: np.ndarray) -> np.ndarray:
     """Keep compact rows only when conversion to legacy int32 is value-exact."""
     rows = np.asarray(stacks)
@@ -3061,6 +3146,7 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
     strict: bool = False,
     metrics_out: dict[str, Any],
     prefer_cached_material_state: bool = False,
+    split_pixel_edits: bool = False,
 ) -> int:
     """Propagate region-level ``matched_rgb`` edits into ``matched_shapes``.
     把 ``cache.matched_rgb`` 上的像素级改色回写到 ``analysis.matched_shapes``。
@@ -3146,6 +3232,7 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
             "packed_material_vote_count": 0,
             "fallback_material_vote_count": 0,
             "rewritten_component_count": 0,
+            "pixel_split_shape_count": 0,
             "output_shape_count": len(
                 getattr(analysis, "matched_shapes", None) or []
             ),
@@ -3494,33 +3581,40 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
         component_idx: int,
         shape: dict,
         geom,
-    ) -> dict | None:
-        metrics_out["component_count"] += 1
-        metrics_out["full_canvas_pixel_work"] += h_px * w_px
+        select_mask: np.ndarray | None = None,
+        count_metrics: bool = True,
+    ) -> tuple[dict | None, tuple[slice, slice, np.ndarray, np.ndarray] | None]:
+        if count_metrics:
+            metrics_out["component_count"] += 1
+            metrics_out["full_canvas_pixel_work"] += h_px * w_px
         roi_result = _rasterize_geometry_roi_mask(
             geom,
             canvas_shape=(h_px, w_px),
             coord_scale=coord_scale,
         )
         if roi_result is None:
-            return None
+            return None, None
         y_slice, x_slice, shape_mask = roi_result
 
         raster_pixel_work = int(shape_mask.size)
-        metrics_out["roi_pixel_work"] += raster_pixel_work
-        metrics_out["max_roi_pixels"] = max(
-            int(metrics_out["max_roi_pixels"]),
-            raster_pixel_work,
-        )
+        if count_metrics:
+            metrics_out["roi_pixel_work"] += raster_pixel_work
+            metrics_out["max_roi_pixels"] = max(
+                int(metrics_out["max_roi_pixels"]),
+                raster_pixel_work,
+            )
         local_mask_solid = mask_arr[y_slice, x_slice]
         effective_mask = np.logical_and(shape_mask, local_mask_solid)
         if edit_mask_arr is not None:
             effective_mask &= edit_mask_arr[y_slice, x_slice]
+        if select_mask is not None:
+            effective_mask &= select_mask
         if not np.any(effective_mask):
-            return None
-        metrics_out["effective_pixel_count"] += int(
-            np.count_nonzero(effective_mask)
-        )
+            return None, None
+        if count_metrics:
+            metrics_out["effective_pixel_count"] += int(
+                np.count_nonzero(effective_mask)
+            )
 
         local_matched_rgb = matched_arr[y_slice, x_slice]
         dominant_rgb = _dominant_rgb(local_matched_rgb[effective_mask])
@@ -3537,7 +3631,7 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
         try:
             lut_idx = _query_lut_index(dominant_rgb)
         except (TypeError, ValueError, IndexError):
-            return None
+            return None, None
         new_matched_rgb = (
             dominant_rgb
             if prefer_cached_material_state and matrix_arr is not None
@@ -3560,7 +3654,8 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
                     if used_packed_vote
                     else "fallback_material_vote_count"
                 )
-                metrics_out[metric_name] += 1
+                if count_metrics:
+                    metrics_out[metric_name] += 1
                 stack = uniq_stacks[int(np.argmax(stack_counts))]
                 stack_source = "material_matrix_majority"
                 top_n = min(3, len(stack_counts))
@@ -3587,7 +3682,7 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
 
         prev_recipe = [int(v) for v in shape.get("recipe", [])]
 
-        if len(per_shape_diag) < 24:
+        if count_metrics and len(per_shape_diag) < 24:
             try:
                 area = float(geom.area) if geom is not None else 0.0
             except (AttributeError, TypeError, ValueError):
@@ -3632,7 +3727,148 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
             "original_recipe": original_recipe,
             "material_dynamic_recipe": dynamic_recipe,
             "changed": assignment_changed,
-        }
+        }, (y_slice, x_slice, shape_mask, effective_mask)
+
+    def _component_record(
+        shape: dict,
+        geometry,
+        projection: dict | None,
+    ) -> dict:
+        record = dict(shape)
+        record["geometry"] = geometry
+        if projection is not None:
+            record["matched_rgb"] = projection["matched_rgb"]
+            record["lut_idx"] = projection["lut_idx"]
+            record["recipe"] = projection["recipe"]
+            record["height_identity_rgb"] = projection["height_identity_rgb"]
+            record["original_recipe"] = projection["original_recipe"]
+            if projection["material_dynamic_recipe"] is not None:
+                record["material_dynamic_recipe"] = projection[
+                    "material_dynamic_recipe"
+                ]
+        return record
+
+    def _painted_pixel_mask(
+        shape: dict,
+        y_slice: slice,
+        x_slice: slice,
+        effective_mask: np.ndarray,
+    ) -> np.ndarray | None:
+        """Pixels inside this component whose colour deviates from its fill.
+
+        The vector analysis derived ``shape['matched_rgb']`` / ``recipe`` from
+        the SVG fill. Any pixel that disagrees was painted on the raster
+        preview (brush paint, region replace), so it must be carved out as its
+        own geometry record; a dominant vote over the whole shape would hide
+        the edit within the original fill.
+        形状填充色与缓存像素不一致的区域即预览中的涂色区域；需要单独成形，
+        否则整形状主色投票会吞掉这次编辑。
+        """
+
+        base_rgb = shape.get("matched_rgb")
+        if base_rgb is None:
+            return None
+        local_matched = matched_arr[y_slice, x_slice]
+        painted = effective_mask & np.any(
+            local_matched != np.asarray(base_rgb, dtype=np.uint8),
+            axis=-1,
+        )
+        base_recipe = [int(v) for v in (shape.get("recipe") or [])]
+        if matrix_arr is not None and base_recipe:
+            local_matrix = matrix_arr[y_slice, x_slice]
+            layer_count = min(int(local_matrix.shape[2]), len(base_recipe))
+            if layer_count > 0:
+                painted |= effective_mask & np.any(
+                    local_matrix[..., :layer_count]
+                    != np.asarray(base_recipe[:layer_count], dtype=local_matrix.dtype),
+                    axis=-1,
+                )
+        if not np.any(painted):
+            return None
+        # Neighbouring shapes share a pixel row along their boundary and that
+        # row takes the neighbour's colour, so it looks like paint. Drop
+        # deviating blobs that live entirely on the mask border (pure
+        # discretisation slivers); anything reaching the mask interior is a
+        # real edit and is kept whole.
+        interior = cv2.erode(
+            effective_mask.astype(np.uint8),
+            np.ones((3, 3), np.uint8),
+            borderType=cv2.BORDER_CONSTANT,
+            borderValue=0,
+        )
+        if not np.any(interior):
+            return None
+        blob_count, labels = cv2.connectedComponents(
+            painted.astype(np.uint8),
+            connectivity=4,
+        )
+        keep = np.zeros_like(painted)
+        for label in range(1, blob_count):
+            blob = labels == label
+            if np.any(interior[blob]):
+                keep |= blob
+        if not np.any(keep):
+            return None
+        return keep
+
+    def _split_component_records(
+        shape: dict,
+        component,
+        roi_info: tuple[slice, slice, np.ndarray, np.ndarray] | None,
+    ) -> list[dict] | None:
+        """Split one component into painted and remaining geometry records."""
+
+        if roi_info is None:
+            return None
+        y_slice, x_slice, _shape_mask, effective_mask = roi_info
+        painted = _painted_pixel_mask(shape, y_slice, x_slice, effective_mask)
+        if painted is None:
+            return None
+        if not np.any(~painted & effective_mask):
+            # The whole component was painted: one record already carries the
+            # painted assignment, no geometry split needed.
+            return None
+        painted_geometry = _mask_region_geometry(
+            painted,
+            origin_xy=(int(x_slice.start), int(y_slice.start)),
+            coord_scale=coord_scale,
+            clip_geometry=component,
+        )
+        if painted_geometry is None:
+            return None
+        remainder_geometry = component.difference(painted_geometry)
+        if remainder_geometry.is_empty:
+            return None
+        remainder_geometry = remainder_geometry.buffer(0)
+        if remainder_geometry.is_empty:
+            return None
+        painted_projection, _ = _project_component(
+            shape_idx=-1,
+            component_idx=-1,
+            shape=shape,
+            geom=component,
+            select_mask=painted,
+            count_metrics=False,
+        )
+        remainder_projection, _ = _project_component(
+            shape_idx=-1,
+            component_idx=-1,
+            shape=shape,
+            geom=component,
+            select_mask=~painted,
+            count_metrics=False,
+        )
+        records = [
+            _component_record(shape, painted_geometry, painted_projection),
+        ]
+        for remainder in _iter_raster_polygon_components(remainder_geometry):
+            records.append(
+                _component_record(shape, remainder, remainder_projection)
+            )
+        metrics_out["pixel_split_shape_count"] = (
+            int(metrics_out.get("pixel_split_shape_count", 0)) + 1
+        )
+        return records
 
     projected_shapes: list[dict] = []
     for shape_idx, shape in enumerate(analysis.matched_shapes):
@@ -3649,30 +3885,24 @@ def _apply_matched_rgb_overrides_to_analysis_impl(
         component_records: list[dict] = []
         changed_components = 0
         for component_idx, component in enumerate(components):
-            component_record = dict(shape)
-            component_record["geometry"] = component
-            projection = _project_component(
+            projection, roi_info = _project_component(
                 shape_idx=shape_idx,
                 component_idx=component_idx,
                 shape=shape,
                 geom=component,
             )
-            if projection is not None:
-                component_record["matched_rgb"] = projection["matched_rgb"]
-                component_record["lut_idx"] = projection["lut_idx"]
-                component_record["recipe"] = projection["recipe"]
-                component_record["height_identity_rgb"] = projection[
-                    "height_identity_rgb"
-                ]
-                component_record["original_recipe"] = projection[
-                    "original_recipe"
-                ]
-                if projection["material_dynamic_recipe"] is not None:
-                    component_record["material_dynamic_recipe"] = projection[
-                        "material_dynamic_recipe"
-                    ]
-                if projection["changed"]:
-                    changed_components += 1
+            component_record = _component_record(shape, component, projection)
+            if projection is not None and projection["changed"]:
+                changed_components += 1
+            split_records = (
+                _split_component_records(shape, component, roi_info)
+                if split_pixel_edits
+                else None
+            )
+            if split_records is not None:
+                component_records.extend(split_records)
+                changed_components += 1
+                continue
             component_records.append(component_record)
 
         component_states = [
@@ -3754,6 +3984,7 @@ def apply_matched_rgb_overrides_to_analysis(
     source_grid_shape: tuple[int, int] | None = None,
     strict: bool = False,
     prefer_cached_material_state: bool = False,
+    split_pixel_edits: bool = False,
 ) -> int:
     """Project cached pixel edits into vector shapes with an exact local ROI.
 
@@ -3762,8 +3993,14 @@ def apply_matched_rgb_overrides_to_analysis(
     only explicit edit deltas claim fresh vector components after dimensions
     change. Each connected component still uses a tightly cropped raster ROI.
 
+    ``split_pixel_edits`` carves painted pixels out of the component that
+    contains them so a sub-shape brush edit survives into the 3MF instead of
+    losing the dominant-colour vote.
+
     不提供原始基线时保持旧的整份缓存回写；提供原始 RGB、材料矩阵和源网格
     后，只让明确编辑过的区域覆盖新尺寸矢量分析，且每个连通分量仍使用局部 ROI。
+    ``split_pixel_edits`` 会把涂色像素从所在形状中切出来，使形状内部的画笔
+    改色不再被整形状主色投票吞掉。
     """
     metrics: dict[str, Any] = {}
     try:
@@ -3782,6 +4019,7 @@ def apply_matched_rgb_overrides_to_analysis(
             strict=strict,
             metrics_out=metrics,
             prefer_cached_material_state=prefer_cached_material_state,
+            split_pixel_edits=split_pixel_edits,
         )
     finally:
         analysis.matched_rgb_override_metrics = dict(metrics)

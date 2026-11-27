@@ -2310,3 +2310,72 @@ class TestRunVectorBranchWiring:
             if record.levelno >= logging.INFO
         )
         assert all(not record.getMessage().lstrip().startswith("[") for record in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# Pixel-level paint split (brush paint in SVG vector mode)
+# ---------------------------------------------------------------------------
+
+
+def _painted_blue_patch_arrays():
+    """Return the two-shape grid with a small blue patch inside the red half."""
+    analysis = _make_two_shape_analysis()
+    matched_rgb, mask_solid, _h_px, _w_px = _build_grid_arrays(analysis)
+    matched_rgb[10:12, 10:12] = (0, 0, 255)
+    return analysis, matched_rgb, mask_solid
+
+
+def test_split_pixel_edits_carves_painted_pixels_out_of_the_shape() -> None:
+    """A sub-shape brush edit must survive as its own vector record."""
+
+    analysis, matched_rgb, mask_solid = _painted_blue_patch_arrays()
+
+    changed = apply_matched_rgb_overrides_to_analysis(
+        analysis,
+        matched_rgb=matched_rgb,
+        mask_solid=mask_solid,
+        img_processor=_build_fake_img_processor(),
+        split_pixel_edits=True,
+    )
+
+    assert changed >= 1
+    shapes = analysis.matched_shapes
+    # red remainder + painted patch + untouched green shape
+    assert len(shapes) == 3
+    blue_records = [
+        shape for shape in shapes if tuple(shape["matched_rgb"]) == (0, 0, 255)
+    ]
+    red_records = [
+        shape for shape in shapes if tuple(shape["matched_rgb"]) == (255, 0, 0)
+    ]
+    green_records = [
+        shape for shape in shapes if tuple(shape["matched_rgb"]) == (0, 255, 0)
+    ]
+    assert len(blue_records) == 1
+    assert len(red_records) == 1
+    assert len(green_records) == 1
+    painted_area = blue_records[0]["geometry"].area
+    # 2x2 px at 10 px/mm is 0.2 mm per side => 0.04 mm².
+    assert painted_area == pytest.approx(0.04, abs=0.01)
+    assert red_records[0]["geometry"].area == pytest.approx(50.0 - painted_area, abs=0.05)
+    assert blue_records[0]["recipe"] == [3, 3, 3, 3, 3]
+    assert red_records[0]["recipe"] == [1, 1, 1, 1, 1]
+
+
+def test_split_pixel_edits_off_keeps_one_record_per_shape() -> None:
+    """Legacy dominant-vote behaviour is unchanged when the flag is off."""
+
+    analysis, matched_rgb, mask_solid = _painted_blue_patch_arrays()
+
+    apply_matched_rgb_overrides_to_analysis(
+        analysis,
+        matched_rgb=matched_rgb,
+        mask_solid=mask_solid,
+        img_processor=_build_fake_img_processor(),
+    )
+
+    assert len(analysis.matched_shapes) == 2
+    assert all(
+        tuple(shape["matched_rgb"]) != (0, 0, 255)
+        for shape in analysis.matched_shapes
+    )

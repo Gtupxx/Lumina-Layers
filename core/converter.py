@@ -369,11 +369,17 @@ def convert_image_to_3d(
     external_spool_material: str | None = None,
     materials_dir: Optional[str] = None,
     cached_raster_pixel_scale: float | None = None,
+    split_vector_pixel_edits: bool = False,
 ):
     """Main conversion function: Convert image to 3D model.
     主要转换函数：将图像转换为 3D 模型。
 
     Args:
+        split_vector_pixel_edits: Carve painted pixels out of the SVG shape
+            that contains them instead of voting one colour per shape, so
+            brush paint survives into the vector 3MF. Bitmap inputs keep the
+            raster material-matrix path and ignore this flag.
+            (矢量模式下把涂色像素从所在形状切出来；位图仍走光栅材料矩阵)
         batch_preview: Embed generated outline geometry in the raster GLB.
             Batch viewers do not apply the single-image interactive overlays.
         custom_3mf_template_id: Saved native project template for export.
@@ -565,6 +571,7 @@ def convert_image_to_3d(
         "svg_hole_max_area_mm2": svg_hole_max_area_mm2,
         "svg_hole_max_width_mm": svg_hole_max_width_mm,
         "batch_preview": batch_preview,
+        "split_vector_pixel_edits": split_vector_pixel_edits,
     }
     ctx = build_image_model_context(progress=progress, **ctx)
     _raise_dynamic_material_pipeline_error(ctx)
@@ -829,6 +836,7 @@ def generate_final_model(
     external_spool_material: str | None = None,
     materials_dir: Optional[str] = None,
     cached_raster_pixel_scale: float | None = None,
+    split_vector_pixel_edits: bool = False,
 ):
     """Wrapper function for generating final model.
     包装函数，用于生成最终模型。
@@ -1041,6 +1049,7 @@ def generate_final_model(
         material_source=material_source,
         materials_dir=materials_dir,
         cached_raster_pixel_scale=cached_raster_pixel_scale,
+        split_vector_pixel_edits=split_vector_pixel_edits,
         selected_materials=selected_materials,
         material_layer_count=material_layer_count,
         material_layer_height_mm=material_layer_height_mm,

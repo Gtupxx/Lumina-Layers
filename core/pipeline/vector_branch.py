@@ -1892,6 +1892,9 @@ def _run_vector_branch(ctx: dict) -> dict:
                         and str(ctx.get("material_source") or "lut")
                         == "material_archive"
                     ),
+                    split_pixel_edits=bool(
+                        ctx.get("split_vector_pixel_edits", False)
+                    ),
                 )
                 matched_override_metrics = getattr(
                     analysis,

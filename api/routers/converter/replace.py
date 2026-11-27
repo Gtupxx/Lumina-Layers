@@ -3379,6 +3379,12 @@ def region_replace(
             metadata_fields=_REPLACEMENT_CACHE_METADATA_FIELDS,
         )
         cache_published = True
+        if mask_source == "brush":
+            # Remember that this session carries pixel-level paint so the
+            # vector generate path carves painted pixels out of their shapes
+            # instead of voting one colour per shape.
+            # 记录本会话存在像素级涂色，供矢量生成路径切分形状。
+            store.put(request.session_id, "pixel_paint_applied", True)
         # Content history intentionally preserves the execution-time selection.
         # Refresh its content-generation stamp after the visible-region cache moves
         # to a new generation, so the user can immediately reuse the same mask.

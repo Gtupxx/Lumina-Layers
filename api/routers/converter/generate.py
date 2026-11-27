@@ -2609,6 +2609,14 @@ async def convert_generate(
         and isinstance(cached_scale, (int, float)) and math.isfinite(cached_scale) and cached_scale > 0
     ):
         params["cached_raster_pixel_scale"] = float(cached_scale)
+    # Brush paint is pixel-precise. The SVG-native vector branch otherwise
+    # votes one colour per shape and drops sub-shape edits, so ask it to carve
+    # the painted pixels out of their shape. Raster inputs ignore this flag.
+    # 画笔涂色是像素级的；矢量分支默认按形状取主色，会丢掉形状内部的涂色，
+    # 这里要求它把涂色像素切出来。位图输入会忽略该标志。
+    params["split_vector_pixel_edits"] = bool(
+        session_data.get("pixel_paint_applied")
+    )
     if session_material_source == "material_archive":
         selected_materials = session_data.get("selected_materials") or []
         params["selected_materials"] = selected_materials
@@ -3049,6 +3057,10 @@ def _resolve_large_format_shared_params(
         "material_min_layer_count": dynamic_material_settings[1],
         "material_max_layer_count": dynamic_material_settings[2],
         "material_delta_e00_tolerance": dynamic_material_settings[3],
+        # Native SVG tiles vote one colour per shape too, so brush paint needs
+        # the same pixel-level carve-out. (切片原生 SVG 同样按形状投票，
+        # 因此这里也要求把涂色像素切出来)
+        "split_vector_pixel_edits": bool(session_data.get("pixel_paint_applied")),
     }
     if str(session_data.get("material_source") or "lut") == "material_archive":
         params["materials_dir"] = session_data.get("project_materials_dir")
