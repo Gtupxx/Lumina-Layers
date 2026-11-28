@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
 import ConversionProgressBar from "../ui/ConversionProgressBar";
 import { I18nProvider } from "../../i18n/context";
 import type { ConversionProgressSnapshot } from "../../api/progress";
@@ -66,6 +66,7 @@ function renderBar(
   snapshot: ConversionProgressSnapshot | null,
   active: boolean,
   batchMode = false,
+  startedAt: number | null = null,
 ) {
   return render(
     <I18nProvider>
@@ -73,6 +74,7 @@ function renderBar(
         snapshot={snapshot}
         active={active}
         batchMode={batchMode}
+        startedAt={startedAt}
       />
     </I18nProvider>,
   );
@@ -98,5 +100,36 @@ describe("ConversionProgressBar", () => {
     expect(screen.getByText("a.png")).toBeInTheDocument();
     expect(screen.getByText("b.png")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "60");
+  });
+
+  it("shows the elapsed duration from the latest snapshot", () => {
+    renderBar(singleSnapshot(), true);
+    expect(screen.getByText("已用时 1 秒")).toBeInTheDocument();
+  });
+
+  it("counts the elapsed duration between snapshots", () => {
+    vi.useFakeTimers();
+    try {
+      renderBar({ ...singleSnapshot(), elapsed_seconds: 12 }, true);
+      expect(screen.getByText("已用时 12 秒")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByText("已用时 15 秒")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts elapsed time before the first snapshot arrives", () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now() - 5000;
+      renderBar(null, true, false, startedAt);
+      expect(screen.getByText("已用时 5 秒")).toBeInTheDocument();
+      expect(screen.getByText("正在启动处理…")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

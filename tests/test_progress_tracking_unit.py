@@ -128,3 +128,18 @@ def test_generate_preview_cached_forwards_progress(monkeypatch) -> None:
     )
     assert captured["progress"] is callback
 
+
+def test_p03_forwards_core_processing_progress() -> None:
+    from core.pipeline import p03_core_processing
+
+    seen: list[tuple[float, str]] = []
+
+    def parent(value: float, desc: str = "") -> None:
+        seen.append((value, desc))
+
+    report = p03_core_processing._stage_sub_progress({"progress": parent}, 0.20, 0.35)
+    assert report is not None
+    report(0.5, "匹配唯一颜色...")
+    assert len(seen) == 1
+    assert seen[0][0] == pytest.approx(0.375)
+    assert seen[0][1] == "P03 匹配唯一颜色..."

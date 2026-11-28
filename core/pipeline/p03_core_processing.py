@@ -992,6 +992,22 @@ def _run_material_archive_branch(ctx: dict) -> dict:
     return ctx
 
 
+def _stage_sub_progress(ctx: dict, base: float, span: float):
+    """Map core-processing sub-steps onto the P03 slice of pipeline progress."""
+    parent = ctx.get("progress")
+    if parent is None:
+        return None
+
+    def report(fraction: float, desc: str) -> None:
+        try:
+            value = min(max(float(fraction), 0.0), 1.0)
+        except (TypeError, ValueError):
+            return
+        parent(base + span * value, desc=f"P03 {desc}")
+
+    return report
+
+
 def run(ctx: dict) -> dict:
     """Execute core image processing: quantization and LUT color matching.
     执行核心图像处理：量化与 LUT 颜色匹配。
@@ -1070,7 +1086,8 @@ def run(ctx: dict) -> dict:
         modeling_mode=modeling_mode,
         quantize_colors=quantize_colors,
         blur_kernel=0,
-        smooth_sigma=10
+        smooth_sigma=10,
+        progress=_stage_sub_progress(ctx, 0.20, 0.35),
     )
 
     # ---- 提取结果 ----

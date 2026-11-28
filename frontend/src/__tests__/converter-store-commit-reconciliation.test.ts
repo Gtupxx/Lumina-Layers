@@ -381,6 +381,7 @@ describe("editor commit receipt business-state reconciliation", () => {
         free_color_set: undefined,
       }),
       expect.anything(),
+      expect.any(String),
     );
     expect(useConverterStore.getState().replacement_regions).toEqual([]);
     expect(useConverterStore.getState().recipe_overrides).toEqual([]);

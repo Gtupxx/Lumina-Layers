@@ -160,7 +160,7 @@ describe("generate editor content revision", () => {
 
     expect(mockedFetchExportMaterialSelection).toHaveBeenCalledOnce();
     expect(mockedConvertGenerate).toHaveBeenCalledExactlyOnceWith(
-      sessionId, expect.anything(), expect.any(Boolean),
+      sessionId, expect.anything(), expect.any(Boolean), expect.any(String),
     );
     expect(useConverterStore.getState().downloadUrl).toBe(generated.download_url);
     expect(useConverterStore.getState().isGenerating).toBe(false);

@@ -103,7 +103,7 @@ describe("submitBatch modelUrl 与 batchResult 状态管理", () => {
 
     expect(mockedConvertBatch).toHaveBeenCalledWith(files, expect.objectContaining({
       enable_outline: enabled, outline_width: width,
-    }));
+    }), undefined, expect.any(String));
   });
 
   it.each([true, false])("forwards coating and compensation settings for multiple SVGs: %s", async (enabled) => {
@@ -122,7 +122,7 @@ describe("submitBatch modelUrl 与 batchResult 状态管理", () => {
       enable_coating: enabled, coating_height_mm: 0.12,
       svg_hole_compensation_enabled: true, svg_hole_max_area_mm2: 0.75,
       svg_hole_max_width_mm: 0.21,
-    }));
+    }), undefined, expect.any(String));
   });
 
   // 用例 A: preview_3d_url 非空但 preview_items 为空时，不使用旧合并 GLB 兜底

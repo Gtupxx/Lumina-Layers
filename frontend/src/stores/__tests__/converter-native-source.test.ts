@@ -682,7 +682,7 @@ describe("native bundle converter flow", () => {
 
     const request = useConverterStore.getState().submitGenerate();
     await vi.waitFor(() => expect(mocks.convertGenerate).toHaveBeenCalledWith(
-      "session-filename-preference", expect.any(Object), false,
+      "session-filename-preference", expect.any(Object), false, expect.any(String),
     ));
 
     useSettingsStore.getState().setPreserveUploadFilenameFor3mf(true);

@@ -467,6 +467,13 @@ export interface ConverterRuntimeState {
   /** Live conversion progress polled from the backend while busy. */
   conversionProgress: ConversionProgressSnapshot | null;
 
+  /** Client timestamp (ms) when the active progress request started polling. */
+  conversionProgressStartedAt: number | null;
+
+  /** Progress session currently allowed to feed the bar, and its priority. */
+  conversionProgressId: string | null;
+  conversionProgressPriority: number;
+
   // 颜色替换预览
   replacePreviewLoading: boolean;
   originalPreviewUrl: string | null;

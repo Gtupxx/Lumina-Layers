@@ -2,6 +2,7 @@ import type {
   ConversionProgressItem,
   ConversionProgressSnapshot,
 } from "../../api/progress";
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n/context";
 
 const STAGE_KEYS: Record<string, string> = {
@@ -29,6 +30,8 @@ interface ConversionProgressBarProps {
   snapshot: ConversionProgressSnapshot | null;
   active: boolean;
   batchMode?: boolean;
+  /** Client timestamp (ms) when polling started, used before the first snapshot. */
+  startedAt?: number | null;
 }
 
 function clampPercent(value: number): number {
@@ -42,8 +45,44 @@ export default function ConversionProgressBar({
   snapshot,
   active,
   batchMode = false,
+  startedAt = null,
 }: ConversionProgressBarProps) {
   const { t } = useI18n();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const elapsedAnchorRef = useRef<{ key: string; seconds: number; at: number } | null>(
+    null,
+  );
+  const lastSnapshotRef = useRef<ConversionProgressSnapshot | null>(null);
+  const operationKey = startedAt != null
+    ? `start:${startedAt}`
+    : snapshot?.progress_id ?? "";
+
+  // Anchor the backend elapsed time to a client clock so the displayed duration
+  // keeps ticking even when polling stalls.
+  if (!active) {
+    elapsedAnchorRef.current = null;
+    lastSnapshotRef.current = null;
+  } else if (snapshot && snapshot !== lastSnapshotRef.current) {
+    lastSnapshotRef.current = snapshot;
+    if (operationKey) {
+      elapsedAnchorRef.current = {
+        key: operationKey,
+        seconds: snapshot.elapsed_seconds,
+        at: Date.now(),
+      };
+    }
+  }
+  if (elapsedAnchorRef.current && elapsedAnchorRef.current.key !== operationKey) {
+    elapsedAnchorRef.current = null;
+  }
+
+  useEffect(() => {
+    if (!active) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+
   if (!active) {
     return null;
   }
@@ -56,6 +95,32 @@ export default function ConversionProgressBar({
   };
 
   const overallPercent = snapshot ? clampPercent(snapshot.value) : 0;
+  const formatDuration = (seconds: number): string => {
+    const total = Math.max(0, Math.round(seconds));
+    if (total < 60) {
+      return t("conversion_progress_duration_seconds").replace(
+        "{n}",
+        String(total),
+      );
+    }
+    return t("conversion_progress_duration_minutes")
+      .replace("{m}", String(Math.floor(total / 60)))
+      .replace("{s}", String(total % 60));
+  };
+  const elapsedAnchor = elapsedAnchorRef.current;
+  const elapsedSeconds = snapshot && elapsedAnchor?.key === operationKey
+    ? elapsedAnchor.seconds + Math.max(0, nowMs - elapsedAnchor.at) / 1000
+    : snapshot
+      ? snapshot.elapsed_seconds
+      : startedAt != null
+        ? Math.max(0, (nowMs - startedAt) / 1000)
+        : null;
+  const timeLabel = elapsedSeconds != null
+    ? t("conversion_progress_elapsed").replace(
+      "{time}",
+      formatDuration(elapsedSeconds),
+    )
+    : null;
   const title = batchMode && snapshot
     ? t("conversion_progress_batch")
       .replace("{completed}", String(snapshot.completed))
@@ -79,9 +144,16 @@ export default function ConversionProgressBar({
         <span className="truncate font-medium text-slate-700 dark:text-slate-200">
           {title}
         </span>
-        <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
-          {snapshot ? `${overallPercent}%` : "…"}
-        </span>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="tabular-nums text-slate-500 dark:text-slate-400">
+            {snapshot ? `${overallPercent}%` : "…"}
+          </span>
+          {timeLabel && (
+            <span className="tabular-nums text-slate-500 dark:text-slate-400">
+              {timeLabel}
+            </span>
+          )}
+        </div>
       </div>
       <div
         aria-valuemax={100}
@@ -92,11 +164,15 @@ export default function ConversionProgressBar({
       >
         <div
           className={[
-            "h-full rounded-full bg-blue-500 transition-[width] duration-300",
+            "relative h-full overflow-hidden rounded-full bg-blue-500 transition-[width] duration-300",
             snapshot ? "" : "animate-pulse w-1/3",
           ].join(" ")}
           style={snapshot ? { width: `${overallPercent}%` } : undefined}
-        />
+        >
+          {snapshot && !snapshot.finished && (
+            <span className="conversion-progress-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3" />
+          )}
+        </div>
       </div>
 
       {batchMode && ordered.length > 0 && (

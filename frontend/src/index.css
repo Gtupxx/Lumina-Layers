@@ -730,6 +730,23 @@ body.lumina-canvas-orbiting [data-widget-id] {
   to { background-position: 100% 50%; }
 }
 
+/* Shows activity on the conversion bar while a long stage reports no progress. */
+@keyframes conversion-progress-sweep {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(410%); }
+}
+
+.conversion-progress-sweep {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: conversion-progress-sweep 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversion-progress-sweep {
+    animation: none;
+  }
+}
+
 @keyframes custom-spin {
   from {
     transform: rotate(0deg);

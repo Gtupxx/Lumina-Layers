@@ -9,7 +9,7 @@ import {
   convertGeneratePuzzle as apiConvertGeneratePuzzle,
   fetchExportMaterialSelection,
 } from "../../api/converter";
-import { createProgressId, startProgressPoller } from "../../api/progress";
+import { startConversionProgress } from "./conversionProgress";
 import type {
   BatchConvertParams,
   ColorReplacementItem,
@@ -170,31 +170,6 @@ function generationSourceIdentity(state: ConverterState): string {
   return JSON.stringify([buildConversionSourceParams(state), state.color_mode, state.enable_coating]);
 }
 
-/**
- * Start polling backend conversion progress for one request.
- * The poller is advisory only: stopping it never throws.
- */
-function startConversionProgress(
-  set: (partial: Partial<ConverterState>) => void,
-  kind: "single" | "batch",
-): { progressId: string; stop: () => void } {
-  const progressId = createProgressId();
-  set({ conversionProgress: null });
-  const poller = startProgressPoller({
-    progressId,
-    onUpdate: (snapshot) => {
-      if (snapshot.kind === kind) set({ conversionProgress: snapshot });
-    },
-  });
-  return {
-    progressId,
-    stop: () => {
-      poller.stop();
-      set({ conversionProgress: null });
-    },
-  };
-}
-
 export function createGenerationActions(
   set: (partial: Partial<ConverterState>) => void,
   _get: () => ConverterState & ConverterActions,
@@ -239,7 +214,11 @@ export function createGenerationActions(
       // result or remounting the button does not end the actual request.
       activeGenerations.add(sessionId);
       try {
-        set({ isGenerating: true });
+        set({
+          isGenerating: true,
+          conversionProgress: null,
+          conversionProgressStartedAt: Date.now(),
+        });
         return await run(sessionId);
       } finally {
         activeGenerations.delete(sessionId);
@@ -825,7 +804,7 @@ export function createGenerationActions(
           free_color_count: state.free_color_set.size,
         });
         const response = await (async () => {
-          const progress = startConversionProgress(set, "single");
+          const progress = startConversionProgress(set, _get, "generate");
           try {
             return await apiConvertGenerate(
               sessionId,
@@ -1003,6 +982,8 @@ export function createGenerationActions(
         nativeMaterialSelectionLoading: false,
         nativeMaterialSelectionError: null,
         batchLoading: true,
+        conversionProgress: null,
+        conversionProgressStartedAt: Date.now(),
         batchResult: null,
         batchPreviewItems: [],
         modelUrl: null,
@@ -1031,7 +1012,7 @@ export function createGenerationActions(
         if (projectRevision) params.project_revision_file_id = projectRevision;
         const resources = boundProjectResources(state);
         const result = await (async () => {
-          const progress = startConversionProgress(set, "batch");
+          const progress = startConversionProgress(set, _get, "batch");
           try {
             return resources.lut || resources.materials
               ? await apiConvertBatch(state.batchFiles, params, resources, progress.progressId)

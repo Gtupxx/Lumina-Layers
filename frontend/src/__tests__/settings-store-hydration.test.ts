@@ -690,6 +690,7 @@ describe("settings store hydration and base-layer modifier wiring", () => {
         svg_pixels_per_mm: 18.5,
       }),
       true,
+      expect.any(String),
     );
   });
 });

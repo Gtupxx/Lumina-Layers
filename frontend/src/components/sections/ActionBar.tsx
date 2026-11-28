@@ -71,6 +71,7 @@ export default function ActionBar() {
   const batchLoading = useConverterStore((s) => s.batchLoading)
   const batchResult = useConverterStore((s) => s.batchResult)
   const conversionProgress = useConverterStore((s) => s.conversionProgress)
+  const conversionProgressStartedAt = useConverterStore((s) => s.conversionProgressStartedAt)
   const submitBatch = useConverterStore((s) => s.submitBatch)
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
@@ -358,6 +359,7 @@ export default function ActionBar() {
         snapshot={conversionProgress}
         active={batchMode ? batchLoading : (isGenerating || isLoading)}
         batchMode={batchMode}
+        startedAt={conversionProgressStartedAt}
       />
 
       {downloadUrl &&

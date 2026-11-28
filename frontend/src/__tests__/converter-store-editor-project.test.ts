@@ -60,7 +60,7 @@ describe("portable editor project orchestration", () => {
     vi.mocked(restoreEditorProject).mockResolvedValue(restored);
     await useConverterStore.getState().submitPreview();
     expect(convertPreview).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ target_width_mm: 31 }),
-      expect.anything(), expect.objectContaining({ editor }));
+      expect.anything(), expect.objectContaining({ editor }), expect.any(String));
     expect(useConverterStore.getState()).toMatchObject({
       target_width_mm: 31, target_height_mm: 21, preview_width_mm: 62, preview_height_mm: 42,
       previewPixelWidth: 620, previewPixelHeight: 420,

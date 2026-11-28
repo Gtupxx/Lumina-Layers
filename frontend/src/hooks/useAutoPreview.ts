@@ -81,6 +81,7 @@ export function useAutoPreview(): void {
   const hasManualPreview = useConverterStore((state) => state.hasManualPreview);
   const isLoading = useConverterStore((state) => state.isLoading);
   const isGenerating = useConverterStore((state) => state.isGenerating);
+  const batchLoading = useConverterStore((state) => state.batchLoading);
   const refreshPending = useConverterStore(
     (state) => state.previewAutoRefreshPending,
   );
@@ -183,7 +184,9 @@ export function useAutoPreview(): void {
           const scheduledState = useConverterStore.getState();
           if (
             !stillPending(scheduledState) ||
-            scheduledState.isLoading
+            scheduledState.isLoading ||
+            scheduledState.isGenerating ||
+            scheduledState.batchLoading
           ) {
             return;
           }
@@ -218,6 +221,8 @@ export function useAutoPreview(): void {
               latest.imageFile !== currentSnapshot.imageFile ||
               latest.previewRequestRevision !== scheduledRevision ||
               latest.isLoading ||
+              latest.isGenerating ||
+              latest.batchLoading ||
               !latest.previewAutoRefreshPending ||
               resolveMaterialCacheIdentity(latest) !== materialCacheIdentity
             ) {
@@ -242,7 +247,9 @@ export function useAutoPreview(): void {
           if (
             cancelled ||
             !stillPending(latest) ||
-            latest.isLoading
+            latest.isLoading ||
+            latest.isGenerating ||
+            latest.batchLoading
           ) {
             return;
           }
@@ -266,7 +273,7 @@ export function useAutoPreview(): void {
     // A manual click (or the auto timer itself) owns the current snapshot.
     // Seed it even when a mocked/fast response finishes before this effect.
     // 手动点击或自动定时器已认领当前参数；即使响应极快也不能再重复提交。
-    if (submissionStarted || isLoading) {
+    if (submissionStarted || isLoading || isGenerating || batchLoading) {
       lastTriggeredRef.current = currentSnapshot;
       return;
     }
@@ -319,6 +326,7 @@ export function useAutoPreview(): void {
     return scheduleRefresh();
   }, [
     analyzedWidth,
+    batchLoading,
     cropModalOpen,
     hasManualPreview,
     imageFile,
